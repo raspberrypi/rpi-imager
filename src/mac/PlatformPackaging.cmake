@@ -196,6 +196,30 @@ add_custom_command(TARGET ${PROJECT_NAME}
     COMMENT "Removing unused QML theme directories and modules (keeping Material theme + Basic fallback)"
 )
 
+# Modules the UI never imports. macdeployqt puts their plugins in PlugIns/quick,
+# which still load the backing libraries, so both halves have to go.
+set(_unused_qml_modules
+    QtQuick/Dialogs QtQuick/Effects QtQuick/Particles QtQuick/Shapes
+    QtQuick/VectorImage QtQuick/tooling QtQml/XmlListModel)
+set(_unused_qml_plugins
+    qtquickdialogsplugin qtquickdialogs2quickimplplugin effectsplugin particlesplugin
+    qmlshapesplugin qtquickshapesdesignhelpersplugin qquickvectorimageplugin
+    qquickvectorimagehelpersplugin quicktoolingplugin qmlxmllistmodelplugin)
+set(_prune_qml_cmds)
+foreach(_m IN LISTS _unused_qml_modules)
+    list(APPEND _prune_qml_cmds COMMAND ${CMAKE_COMMAND} -E remove_directory
+        "${APP_BUNDLE_PATH}/Contents/Resources/qml/${_m}")
+endforeach()
+foreach(_p IN LISTS _unused_qml_plugins)
+    list(APPEND _prune_qml_cmds COMMAND ${CMAKE_COMMAND} -E remove -f
+        "${APP_BUNDLE_PATH}/Contents/PlugIns/quick/lib${_p}.dylib")
+endforeach()
+add_custom_command(TARGET ${PROJECT_NAME}
+    POST_BUILD
+    ${_prune_qml_cmds}
+    COMMENT "Removing QML modules the UI does not import"
+)
+
 # Runs after every prune above: it removes the libraries they leave unloaded.
 add_custom_command(TARGET ${PROJECT_NAME}
     POST_BUILD
