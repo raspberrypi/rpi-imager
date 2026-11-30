@@ -13,8 +13,7 @@
  * @brief File dialog interface for all platforms
  * 
  * Provides native file dialogs for Windows, macOS, and Linux when available.
- * Falls back to a QML-based FileDialog (QtQuick.Dialogs) without requiring QtWidgets.
- * See: https://doc.qt.io/qt-6/qml-qtquick-dialogs-filedialog.html
+ * Falls back to ImFileDialog (QML, on Qt.labs.folderlistmodel) without requiring QtWidgets.
  */
 class NativeFileDialog
 {

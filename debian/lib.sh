@@ -996,8 +996,15 @@ prune_qml_to_imports() {
 		rm -f "$_libdir/libQt6$_lib.so"*
 	done
 
+	# Qt.labs.folderlistmodel is the only labs module imported. Nothing
+	# imports QtQuick.Dialogs: ImFileDialog is the non-native file dialog.
+	for _labs in "$_qmldir"/Qt/labs/*; do
+		[ "${_labs##*/}" = folderlistmodel ] || rm -rf "$_labs"
+	done
+	rm -rf "$_qmldir/QtQuick/Dialogs"
+
 	# Development-only tooling and test modules.
-	rm -rf "$_qmldir/QtTest"*
+	rm -rf "$_qmldir/QtTest"* "$_qmldir/Qt/test"
 	rm -rf "$_qmldir/QtQuick/tooling"
 	[ -n "$_plugindir" ] && rm -rf "$_plugindir/qmltooling"
 
@@ -1005,7 +1012,33 @@ prune_qml_to_imports() {
 	rm -f "$_libdir/libQt6Widgets.so"*
 	rm -f "$_libdir"/libQt*Widgets.so*
 
+	prune_unreferenced_qt_libs "$(dirname "$_libdir")/bin" "$_libdir" "$_plugindir" "$_qmldir"
 	return 0
+}
+
+# Remove Qt libraries nothing left in the tree names in DT_NEEDED, until none
+# remain. The AppImage path copies libQt6*.so* wholesale and every pruned
+# module orphans its own; Qt dlopens only plugins, which name their libraries.
+# $1 bin dir, $2 lib dir, $3.. further dirs to scan
+prune_unreferenced_qt_libs() {
+	_pu_lib=$2
+	while :; do
+		_pu_needed=$(find "$@" -type f \( -name '*.so*' -o -perm -u+x \) 2>/dev/null |
+			xargs -r readelf -d 2>/dev/null |
+			sed -n 's/.*(NEEDED)[^[]*\[\([^]]*\)\].*/\1/p' | sort -u)
+		_pu_removed=0
+		for _pu_f in "$_pu_lib"/libQt6*.so.*; do
+			[ -f "$_pu_f" ] && [ ! -L "$_pu_f" ] || continue
+			_pu_so=$(readelf -d "$_pu_f" 2>/dev/null |
+				sed -n 's/.*(SONAME)[^[]*\[\([^]]*\)\].*/\1/p')
+			[ -n "$_pu_so" ] || continue
+			printf '%s\n' "$_pu_needed" | grep -qxF "$_pu_so" && continue
+			rm -f "$_pu_lib/${_pu_so%%.so*}.so"*
+			echo "  pruned unreferenced $_pu_so"
+			_pu_removed=1
+		done
+		[ "$_pu_removed" -eq 0 ] && break
+	done
 }
 
 # Drop unversioned *.so development symlinks copied in from the build system.
