@@ -245,7 +245,7 @@ fi
 CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DQt6_ROOT=$QT_DIR"
 
 ## Build embedded version
-CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DBUILD_EMBEDDED=ON"
+CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DBUILD_EMBEDDED=ON -DRPI_IMAGER_SHARED_COMPRESSION_LIBS=ON"
 
 # Bake the deployed rpath in at build time. cmake's default build rpath points
 # at $QT_DIR/lib in the build tree; the binary is copied to /opt as-is (not
@@ -345,9 +345,6 @@ if [ -f "/lib/${ARCH}-linux-gnu/libfontconfig.so.1" ] || [ -f "/usr/lib/${ARCH}-
     cp -d "/lib/${ARCH}-linux-gnu"/libexpat.so* "$OPTDIR/lib/" 2>/dev/null || \
         cp -d "/usr/lib/${ARCH}-linux-gnu"/libexpat.so* "$OPTDIR/lib/" 2>/dev/null || true
 
-    cp -d "/lib/${ARCH}-linux-gnu"/libz.so* "$OPTDIR/lib/" 2>/dev/null || \
-        cp -d "/usr/lib/${ARCH}-linux-gnu"/libz.so* "$OPTDIR/lib/" 2>/dev/null || true
-
     cp -d "/lib/${ARCH}-linux-gnu"/libbz2.so* "$OPTDIR/lib/" 2>/dev/null || \
         cp -d "/usr/lib/${ARCH}-linux-gnu"/libbz2.so* "$OPTDIR/lib/" 2>/dev/null || true
 
@@ -427,9 +424,6 @@ cp -d "/lib/${ARCH}-linux-gnu"/libdouble-conversion.so* "$OPTDIR/lib/" 2>/dev/nu
 
 cp -d "/lib/${ARCH}-linux-gnu"/libpcre2-*.so* "$OPTDIR/lib/" 2>/dev/null || \
     cp -d "/usr/lib/${ARCH}-linux-gnu"/libpcre2-*.so* "$OPTDIR/lib/" 2>/dev/null || true
-
-cp -d "/lib/${ARCH}-linux-gnu"/libzstd.so* "$OPTDIR/lib/" 2>/dev/null || \
-    cp -d "/usr/lib/${ARCH}-linux-gnu"/libzstd.so* "$OPTDIR/lib/" 2>/dev/null || true
 
 cp -d "/lib/${ARCH}-linux-gnu"/libffi.so* "$OPTDIR/lib/" 2>/dev/null || \
     cp -d "/usr/lib/${ARCH}-linux-gnu"/libffi.so* "$OPTDIR/lib/" 2>/dev/null || true
@@ -576,6 +570,7 @@ find "$OPTDIR" -name "*.prl" -delete 2>/dev/null || true
 # list does not mention. Runs after pruning so removed plugins' dependencies
 # are not pulled back in. See embedded_deploy_lib_closure() in debian/lib.sh
 # for how to revert to a purely curated list if size regresses.
+install_own_shared_libs "$PWD/$BUILD_DIR" "$OPTDIR" || exit 1
 embedded_deploy_lib_closure "$OPTDIR" "$QT_DIR/lib" || exit 1
 
 # The cp -d globs above also match unversioned *.so development symlinks, which

@@ -225,7 +225,7 @@ elif [ "$ARCH" = "armhf" ] && [ "$(uname -m)" = "x86_64" ]; then
 fi
 
 # Add Qt path to CMake flags
-CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DQt6_ROOT=$QT_DIR"
+CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DQt6_ROOT=$QT_DIR -DRPI_IMAGER_SHARED_COMPRESSION_LIBS=ON"
 if [ -n "${RPI_IMAGER_TRUSTED_APPIMAGE_KEY_FINGERPRINTS:-}" ]; then
     CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DRPI_IMAGER_TRUSTED_APPIMAGE_KEY_FINGERPRINTS=${RPI_IMAGER_TRUSTED_APPIMAGE_KEY_FINGERPRINTS}"
 fi
@@ -442,6 +442,7 @@ export APPIMAGE_EXTRACT_AND_RUN=1
 fi
 
 if [ "$APPIMAGE_PACKAGING" != pack ]; then
+    install_own_shared_libs "$PWD/$BUILD_DIR" "$APPDIR/usr" || exit 1
     sbom_package_tree "$APPDIR" "$PWD/$BUILD_DIR" \
         "$APPDIR/usr/share/doc/rpi-imager/sbom" || exit 1
 fi

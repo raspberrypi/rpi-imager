@@ -2,8 +2,13 @@
 
 set(ZLIB_VERSION "1.4")
 set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
-set(ZLIB_BUILD_STATIC ON CACHE BOOL "" FORCE)
+if(RPI_IMAGER_SHARED_COMPRESSION_LIBS)
+    set(ZLIB_BUILD_SHARED ON CACHE BOOL "" FORCE)
+    set(ZLIB_BUILD_STATIC OFF CACHE BOOL "" FORCE)
+else()
+    set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+    set(ZLIB_BUILD_STATIC ON CACHE BOOL "" FORCE)
+endif()
 # The option zlib 1.3.2 actually reads is ZLIB_BUILD_TESTING; ZLIB_BUILD_TESTS
 # and ZLIB_BUILD_EXAMPLES above are names from an older zlib and set nothing.
 # Left in place for the vendored-tree fallback, which may be an older version.
@@ -36,6 +41,21 @@ unset(ZLIB_BUILD_SHARED)
 unset(ZLIB_BUILD_STATIC)
 unset(ZLIB_BUILD_TESTS)
 unset(SKIP_INSTALL_ALL)
+
+if(RPI_IMAGER_SHARED_COMPRESSION_LIBS)
+    # zlib's own CMake defines ZLIB::ZLIB as an alias of the shared target.
+    set(ZLIB_USE_STATIC_LIBS OFF CACHE BOOL "" FORCE)
+    set(ZLIB_ROOT ${zlib_SOURCE_DIR} CACHE PATH "" FORCE)
+    set(ZLIB_LIBRARY ${zlib_BINARY_DIR}/libz.so CACHE FILEPATH "" FORCE)
+    set(ZLIB_LIBRARIES zlib CACHE STRING "" FORCE)
+    set(ZLIB_INCLUDE_DIR ${zlib_SOURCE_DIR} CACHE PATH "" FORCE)
+    set(ZLIB_INCLUDE_DIRS ${zlib_SOURCE_DIR} CACHE PATH "" FORCE)
+    set(ZLIB_FOUND TRUE CACHE BOOL "" FORCE)
+    rpi_imager_ship_shared_lib(zlib libz.so.1 zlib "${ZLIB_VERSION}" "zlib project"
+        "pkg:github/madler/zlib@v${ZLIB_VERSION}" Zlib)
+    return()
+endif()
+
 # Set zlib variables that libarchive's CMake will use
 set(ZLIB_USE_STATIC_LIBS ON CACHE BOOL "" FORCE) # Prefer static
 set(ZLIB_ROOT ${zlib_SOURCE_DIR} CACHE PATH "" FORCE)

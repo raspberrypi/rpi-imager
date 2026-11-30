@@ -300,6 +300,26 @@ set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(BUILD_STATIC_LIBS ON)
 set(BUILD_SHARED_LIBS OFF)
 
+# Linux packaging: ship our zlib and zstd as the tree's libz.so.1 and
+# libzstd.so.1, so Qt and libpng use them rather than a second, older set from
+# the build root. Off otherwise: an install to /usr would replace the system's.
+option(RPI_IMAGER_SHARED_COMPRESSION_LIBS
+    "Build bundled zlib and zstd shared and install them with the app (Linux packaging)" OFF)
+if(RPI_IMAGER_SHARED_COMPRESSION_LIBS AND (APPLE OR WIN32))
+    message(FATAL_ERROR "RPI_IMAGER_SHARED_COMPRESSION_LIBS is for Linux packaging only")
+endif()
+set(RPI_IMAGER_OWN_SHARED_LIBS_TSV "${CMAKE_BINARY_DIR}/sbom/own-shared-libs.tsv")
+file(REMOVE "${RPI_IMAGER_OWN_SHARED_LIBS_TSV}")
+
+# Installs a bundled shared library under its soname and records it, so the
+# package SBOM credits our component rather than the build root's namesake.
+function(rpi_imager_ship_shared_lib target soname name version supplier purl licence)
+    install(FILES "$<TARGET_FILE:${target}>" DESTINATION lib RENAME "${soname}"
+            COMPONENT rpi_imager_shared_libs)
+    file(APPEND "${RPI_IMAGER_OWN_SHARED_LIBS_TSV}"
+         "${soname}\t${name}\t${version}\t${supplier}\t${purl}\t${licence}\n")
+endfunction()
+
 include(FetchContent)
 # Before any dependency, so each can register itself for the SBOM.
 include(cmake/sbom.cmake)
@@ -828,7 +848,10 @@ else()
     include(linux/PlatformPackaging.cmake)
 endif()
 
-add_dependencies(${PROJECT_NAME} zlibstatic yescrypt usb-1.0-static)
+add_dependencies(${PROJECT_NAME} yescrypt usb-1.0-static)
+if(TARGET zlibstatic)
+    add_dependencies(${PROJECT_NAME} zlibstatic)
+endif()
 include_directories(${CURL_INCLUDE_DIR} ${LibArchive_INCLUDE_DIR} ${LIBLZMA_INCLUDE_DIRS} ${LIBDRM_INCLUDE_DIRS} ${ZLIB_INCLUDE_DIRS} ${ZSTD_INCLUDE_DIR} ${YESCRYPT_INCLUDE_DIR} ${LIBUSB_INCLUDE_DIR})
 
 # Link different Qt components based on build type

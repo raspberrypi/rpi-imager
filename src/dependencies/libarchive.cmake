@@ -78,6 +78,9 @@ rpi_imager_sbom_add_component(libarchive
 if (TARGET archive_static AND TARGET ZLIB::ZLIB)
     add_dependencies(archive_static ZLIB::ZLIB)
 endif()
+if (TARGET archive_static AND TARGET libzstd_shared)
+    add_dependencies(archive_static libzstd_shared)
+endif()
 if (TARGET archive_static AND TARGET bz2_static)
     # libarchive already links it: BZIP2_LIBRARIES goes into its ADDITIONAL_LIBS.
     # This only orders the build, and does not link it a second time -- libarchive

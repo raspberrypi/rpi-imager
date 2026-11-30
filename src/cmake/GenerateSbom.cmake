@@ -128,10 +128,11 @@ function(_sbom_add_bundled path name version supplier purl licence qt_tree)
         if(licence STREQUAL "")
             set(licence NOASSERTION)
         endif()
-        # A system library registered at configure time names the same
-        # package; qualifiers may differ, so only the package@version counts.
+        # A library registered at configure time -- a system package, or our
+        # own shared zlib/zstd -- names the same purl; qualifiers may differ,
+        # so only the package@version counts.
         string(REGEX REPLACE "[?].*$" "" _pv "${purl}")
-        if(_pv MATCHES "^pkg:deb/")
+        if(NOT _pv STREQUAL "")
             foreach(_c IN LISTS SBOM_COMPONENTS)
                 string(REGEX REPLACE "[?].*$" "" _cpv "${SBOM_${_c}_PURL}")
                 if(_cpv STREQUAL _pv)

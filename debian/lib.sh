@@ -745,6 +745,13 @@ deploy_lib_search_dirs() {
 	printf '%s /usr/lib /lib\n' "$_dirs"
 }
 
+# Puts our zlib and zstd (RPI_IMAGER_SHARED_COMPRESSION_LIBS) into a package
+# tree, over any build-root namesake a deploy step copied in first.
+# $1 CMake build directory, $2 prefix that holds lib/
+install_own_shared_libs() {
+	cmake --install "$1" --component rpi_imager_shared_libs --prefix "$2"
+}
+
 appimage_deploy_lib_closure() {
 	_appdir=$1
 	echo "Bundling library closure (triplet: $(appimage_multiarch_triplet || echo unknown))..."
@@ -777,6 +784,7 @@ sbom_dpkg_owner() {
 # are left for the generator to classify.
 sbom_bundled_manifest() {
 	_sm_root=$1
+	_sm_own=${2:-}
 	_sm_dirs=$(deploy_lib_search_dirs "")
 	_sm_distro=$([ -r /etc/os-release ] && . /etc/os-release; printf '%s' "${ID:-debian}")
 	_sm_supplier=$([ -r /etc/os-release ] && . /etc/os-release; printf '%s' "${NAME:-}")
@@ -789,6 +797,15 @@ sbom_bundled_manifest() {
 		while IFS= read -r _sm_rel; do
 			_sm_base=${_sm_rel##*/}
 			_sm_pkg=""
+			# Ours, not the build root's file of the same name.
+			if [ -n "$_sm_own" ] && [ -f "$_sm_own" ]; then
+				_sm_line=$(awk -F '\t' -v b="$_sm_base" \
+					'$1 == b { sub(/^[^\t]*\t/, ""); print; exit }' "$_sm_own")
+				if [ -n "$_sm_line" ]; then
+					printf '%s\t%s\n' "$_sm_rel" "$_sm_line"
+					continue
+				fi
+			fi
 			case "$_sm_rel" in
 			*plugins/*|*qml/*|*/libQt6*|libQt6*) ;;
 			*)
@@ -836,7 +853,7 @@ sbom_package_tree() {
 		return 1
 	fi
 	_sp_manifest="$_sp_build/sbom/bundled.tsv"
-	sbom_bundled_manifest "$_sp_root" > "$_sp_manifest"
+	sbom_bundled_manifest "$_sp_root" "$_sp_build/sbom/own-shared-libs.tsv" > "$_sp_manifest"
 	if [ -n "${4:-}" ]; then
 		cat "$4" >> "$_sp_manifest"
 	fi

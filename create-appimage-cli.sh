@@ -294,7 +294,7 @@ fi
 CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DQt6_ROOT=$QT_DIR"
 
 # Build CLI-only version
-CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DBUILD_CLI_ONLY=ON"
+CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DBUILD_CLI_ONLY=ON -DRPI_IMAGER_SHARED_COMPRESSION_LIBS=ON"
 
 # shellcheck disable=SC2086
 cmake -G Ninja "../$SOURCE_DIR" -DCMAKE_BUILD_TYPE="$BUILD_TYPE" -DCMAKE_INSTALL_PREFIX=/usr $CMAKE_EXTRA_FLAGS
@@ -406,6 +406,7 @@ if [ -n "$LINUXDEPLOY" ] && [ -f "$LINUXDEPLOY" ] && [ "$ARCH" = "$TOOL_ARCH" ] 
 fi
 
 if [ "$APPIMAGE_PACKAGING" != pack ]; then
+    install_own_shared_libs "$PWD/$BUILD_DIR" "$APPDIR/usr" || exit 1
     sbom_package_tree "$APPDIR" "$PWD/$BUILD_DIR" \
         "$APPDIR/usr/share/doc/rpi-imager-cli/sbom" || exit 1
 fi
