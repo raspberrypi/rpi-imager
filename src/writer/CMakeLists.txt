@@ -86,6 +86,7 @@ if(NOT APPLE)
             ${CMAKE_CURRENT_SOURCE_DIR}/../linux/file_operations_linux.cpp
         )
         target_link_libraries(rpi-imager-writer PRIVATE rpi_imager_writer_linux)
+        rpi_imager_hide_static_symbols(rpi-imager-writer)
         target_compile_features(rpi-imager-writer PRIVATE cxx_std_20)
         set_target_properties(rpi-imager-writer PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"

@@ -123,6 +123,16 @@ else()
     set(_rpi_instrumented FALSE)
 endif()
 
+# GNU ld exports an executable's symbols that a linked DSO imports, so the
+# bundled static zlib 1.4 interposed part of the AppImage's libz.so.1 and
+# libpng crashed mixing the two. Sanitiser runtimes are static archives that
+# must export, hence the exception.
+function(rpi_imager_hide_static_symbols target)
+    if(UNIX AND NOT APPLE AND _rpi_sanitised LESS 0)
+        target_link_options(${target} PRIVATE "LINKER:--exclude-libs,ALL")
+    endif()
+endfunction()
+
 # Apply optimization flags globally to all targets (including bundled dependencies)
 if(CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo" OR CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
     # Use -Os instead of -O3 for better code size vs performance balance
@@ -653,6 +663,7 @@ if (WIN32)
     add_dependencies(${PROJECT_NAME} rpi-imager-callback-relay)
 else()
     add_executable(${PROJECT_NAME} ${SOURCES} ${DEPENDENCIES})
+    rpi_imager_hide_static_symbols(${PROJECT_NAME})
 endif()
 
 # Ensure version header is generated before compiling
