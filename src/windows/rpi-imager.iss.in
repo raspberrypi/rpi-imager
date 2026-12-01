@@ -128,11 +128,9 @@ Source: "@CMAKE_BINARY_DIR@\deploy\libwinpthread-1.dll"; DestDir: "{app}"; Flags
 Source: "@CMAKE_BINARY_DIR@\deploy\Qt6*.dll"; DestDir: "{app}"; Flags: ignoreversion
 
 ; Qt Plugin directories
-Source: "@CMAKE_BINARY_DIR@\deploy\generic\*"; DestDir: "{app}\generic"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "@CMAKE_BINARY_DIR@\deploy\iconengines\*"; DestDir: "{app}\iconengines"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "@CMAKE_BINARY_DIR@\deploy\imageformats\*"; DestDir: "{app}\imageformats"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "@CMAKE_BINARY_DIR@\deploy\networkinformation\*"; DestDir: "{app}\networkinformation"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "@CMAKE_BINARY_DIR@\deploy\platforminputcontexts\*"; DestDir: "{app}\platforminputcontexts"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 Source: "@CMAKE_BINARY_DIR@\deploy\platforms\*"; DestDir: "{app}\platforms"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Source: "@CMAKE_BINARY_DIR@\deploy\styles\*"; DestDir: "{app}\styles"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "@CMAKE_BINARY_DIR@\deploy\tls\*"; DestDir: "{app}\tls"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -155,6 +153,22 @@ Filename: "{sys}\pnputil.exe"; Parameters: "/add-driver ""{app}\rpiboot-winusb.i
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [InstallDelete]
+; Qt the build no longer ships. qml\ is reinstalled whole.
+Type: filesandordirs; Name: "{app}\qml"
+Type: filesandordirs; Name: "{app}\generic"
+Type: filesandordirs; Name: "{app}\platforminputcontexts"
+Type: files; Name: "{app}\Qt6QuickControls2FluentWinUI3.dll"
+Type: files; Name: "{app}\Qt6QuickControls2Windows.dll"
+Type: files; Name: "{app}\Qt6QuickNativeStyle.dll"
+Type: files; Name: "{app}\Qt6QuickDialogs2*.dll"
+Type: files; Name: "{app}\Qt6QuickEffects.dll"
+Type: files; Name: "{app}\Qt6QuickShapes.dll"
+Type: files; Name: "{app}\Qt6QuickVectorImage*.dll"
+Type: files; Name: "{app}\Qt6Lottie*.dll"
+Type: files; Name: "{app}\Qt6QuickTest.dll"
+Type: files; Name: "{app}\Qt6Test.dll"
+Type: files; Name: "{app}\Qt6VirtualKeyboard.dll"
+
 ; 64-bit Windows – old NSIS path lives in Program Files (x86)
 Type: filesandordirs; Name: "{commonpf32}\Raspberry Pi Imager\qml"; Check: IsWin64
 Type: dirifempty;      Name: "{commonpf32}\Raspberry Pi Imager";   Check: IsWin64

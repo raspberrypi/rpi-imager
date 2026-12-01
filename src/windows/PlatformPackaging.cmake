@@ -172,6 +172,27 @@ add_custom_command(TARGET ${PROJECT_NAME}
     POST_BUILD
     COMMAND "${WINDEPLOYQT}" --no-translations --no-widgets --skip-plugin-types qmltooling --exclude-plugins qtiff,qwebp,qgif --no-quickcontrols2fusion --no-quickcontrols2fusionstyleimpl --no-quickcontrols2universal --no-quickcontrols2universalstyleimpl --no-quickcontrols2imagine --no-quickcontrols2imaginestyleimpl --no-quickcontrols2fluentwinui3styleimpl --no-quickcontrols2windowsstyleimpl --verbose 2 --qmldir "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/deploy/rpi-imager.exe")
 
+# windeployqt's --no-* flags miss whole styles, and --qmldir also scans
+# src/test/qml, so QtTest comes along. Nothing kept links the DLLs listed here.
+set(_unused_qt
+    qml/QtQuick/Controls/FluentWinUI3 qml/QtQuick/Controls/Windows
+    qml/QtQuick/Controls/Fusion qml/QtQuick/Controls/Imagine
+    qml/QtQuick/Controls/Universal qml/QtQuick/NativeStyle
+    qml/QtQuick/Dialogs qml/QtQuick/Effects qml/QtQuick/Shapes
+    qml/QtQuick/VectorImage qml/QtTest
+    generic platforminputcontexts vectorimageformats opengl32sw.dll
+    Qt6QuickControls2FluentWinUI3.dll Qt6QuickControls2Windows.dll
+    Qt6QuickNativeStyle.dll Qt6QuickDialogs2.dll Qt6QuickDialogs2QuickImpl.dll
+    Qt6QuickDialogs2Utils.dll Qt6QuickEffects.dll Qt6QuickShapes.dll
+    Qt6QuickVectorImage.dll Qt6QuickVectorImageGenerator.dll
+    Qt6Lottie.dll Qt6LottieVectorImageGenerator.dll
+    Qt6QuickTest.dll Qt6Test.dll Qt6VirtualKeyboard.dll)
+list(TRANSFORM _unused_qt PREPEND "${CMAKE_BINARY_DIR}/deploy/")
+add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E rm -rf ${_unused_qt}
+    COMMENT "Removing Qt modules the UI never loads"
+    VERBATIM)
+
 # NSIS or Inno Setup configuration
 option(ENABLE_INNO_INSTALLER "Build Inno Setup installer instead of NSIS" OFF)
 
