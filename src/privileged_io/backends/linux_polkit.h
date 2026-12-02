@@ -51,6 +51,7 @@ public:
     BackendKind  backend() const override { return BackendKind::LinuxPolkit; }
     std::string  backendDescription() const override;
     bool         helperActive() const override;
+    HelperStart  takeHelperStart() override;
 
     Result<std::vector<proto_ns::DriveInfo>> listDrivesNow() override;
     Result<void> subscribeDrives(DriveChangeCallback cb) override;

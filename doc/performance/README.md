@@ -34,7 +34,9 @@ The following operations are timed individually, grouped by category:
 | Event | Description |
 |-------|-------------|
 | `driveListPoll` | Time for drive enumeration |
-| `driveOpen` | Time to open and prepare the drive for writing (includes direct_io mode) |
+| `helperLaunch` | Time starting the privileged helper on first use. Metadata splits it into `prompt_ms`, the system's elevation sequence including the user's decision (Windows only; `unknown` on Linux), and `helper_start_ms`. Taken out of the drive events below |
+| `driveOpen` | Total drive preparation: clean, open and MBR zeroing (includes direct_io mode) |
+| `driveAuthorization` | Time to open the device itself |
 | `driveUnmount` | Time to unmount drive partitions (Linux/macOS) |
 | `driveUnmountVolumes` | Time to unmount/lock volumes (Windows) |
 | `driveDiskClean` | Time to clean disk/remove partitions (Windows) |
@@ -224,6 +226,7 @@ pip install matplotlib numpy
 | Low write throughput, high verify throughput | Slow SD card write speed |
 | Periodic throughput drops | USB hub or driver issues |
 | Long `driveOpen` time | Drive enumeration problems |
+| Long `helperLaunch` time | Mostly `prompt_ms`: the elevation prompt, not a drive problem. Mostly `helper_start_ms`: the helper is slow to start |
 | Long `driveUnmountVolumes` time (Windows) | Volume in use by another application |
 | Long `driveDiskClean` time (Windows) | Disk locked or antivirus scanning |
 | Long `customisation` time | Complex customisation or slow FAT operations |

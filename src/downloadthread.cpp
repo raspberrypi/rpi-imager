@@ -244,6 +244,26 @@ bool DownloadThread::_openAndPrepareDevice()
         }
     };
 
+    // Whichever step starts the helper also waits for the launch, elevation
+    // prompt included. That is reported on its own, so each step reports
+    // only its own work; a launch from before this write is not ours.
+    auto& writer = rpi_imager::getProcessPrivilegedWriter();
+    writer.takeHelperStart();
+    qint64 helperLaunchMs = 0;
+    auto takeHelperStart = [&]() -> qint64 {
+        const auto start = writer.takeHelperStart();
+        if (start.totalMs == 0)
+            return 0;
+        const auto ms = static_cast<qint64>(start.totalMs);
+        helperLaunchMs += ms;
+        const QString metadata = start.promptKnown
+            ? QStringLiteral("prompt_ms: %1; helper_start_ms: %2")
+                  .arg(start.promptMs).arg(start.totalMs - start.promptMs)
+            : QStringLiteral("prompt_ms: unknown");
+        emit eventHelperLaunch(static_cast<quint32>(ms), writer.helperActive(), metadata);
+        return ms;
+    };
+
     if (_filename.startsWith("/dev/"))
     {
         emit preparationStatusUpdate(tr("Unmounting drive..."));
@@ -258,11 +278,12 @@ bool DownloadThread::_openAndPrepareDevice()
         // PlatformQuirks::unmountDisk directly, so the active backend (the
         // macOS helper, or the LocalShimBackend elsewhere) handles it
         // without touching this call site.
-        auto& writer = rpi_imager::getProcessPrivilegedWriter();
         announcePermissionPrompt();
         auto unmountResult = writer.unmount(unmountPath.toStdString());
         bool unmountSuccess = unmountResult.ok;
-        emit eventDriveUnmount(static_cast<quint32>(unmountTimer.elapsed()), unmountSuccess);
+        const qint64 unmountStartMs = takeHelperStart();
+        emit eventDriveUnmount(static_cast<quint32>(unmountTimer.elapsed() - unmountStartMs),
+                               unmountSuccess);
 
         if (!unmountSuccess) {
             qDebug() << "Unmount failed:"
@@ -299,6 +320,7 @@ bool DownloadThread::_openAndPrepareDevice()
     }
     emit preparationStatusUpdate(tr("Opening drive..."));
     openTimer.start();
+    const qint64 launchBeforeOpenMs = helperLaunchMs;
     QElapsedTimer authTimer;  // For timing authorization separately
     authTimer.start();
 
@@ -341,12 +363,12 @@ bool DownloadThread::_openAndPrepareDevice()
             announcePermissionPrompt();
             QElapsedTimer helperCleanTimer;
             helperCleanTimer.start();
-            const auto helperClean =
-                rpi_imager::getProcessPrivilegedWriter().cleanDisk(_filename.toStdString());
+            const auto helperClean = writer.cleanDisk(_filename.toStdString());
+            const qint64 cleanStartMs = takeHelperStart();
             const bool cleanInProcess = !helperClean.ok
                 && helperClean.error.code() == rpi_imager::privileged::proto::ERROR_NOT_IMPLEMENTED;
             if (!cleanInProcess) {
-                emit eventDriveDiskClean(static_cast<quint32>(helperCleanTimer.elapsed()),
+                emit eventDriveDiskClean(static_cast<quint32>(helperCleanTimer.elapsed() - cleanStartMs),
                                          helperClean.ok);
                 if (!helperClean.ok) {
                     qDebug() << "Helper disk clean failed:"
@@ -431,6 +453,7 @@ bool DownloadThread::_openAndPrepareDevice()
 #endif
 
     // Device path is already platform-optimized by caller (e.g., rdisk on macOS)
+    authTimer.restart();
     rpi_imager::FileError result = _file->OpenDevice(filename_str);
 
     // The device may be held briefly by the OS after a dismount or a
@@ -486,7 +509,7 @@ bool DownloadThread::_openAndPrepareDevice()
         }
     }
 
-    qint64 authOpenMs = authTimer.elapsed();
+    qint64 authOpenMs = authTimer.elapsed() - takeHelperStart();
     qDebug() << "Device authorization and open took" << authOpenMs << "ms";
 
     if (result != rpi_imager::FileError::kSuccess)
@@ -696,7 +719,7 @@ bool DownloadThread::_openAndPrepareDevice()
         return false;
     }
 
-    qint64 mbrTotalMs = mbrTimer.elapsed();
+    qint64 mbrTotalMs = mbrTimer.elapsed() - takeHelperStart();
     qDebug() << "Done zero'ing out start and end of drive. Total MBR prep:" << mbrTotalMs << "ms";
     
     // Emit MBR zeroing performance event. PrepareDevice does first +
@@ -716,7 +739,8 @@ bool DownloadThread::_openAndPrepareDevice()
     QString ioModeMetadata = QString("direct_io: %1; platform: %2")
         .arg(_file->IsDirectIOEnabled() ? "yes" : "no")
         .arg(SystemMemoryManager::instance().getPlatformName());
-    emit eventDriveOpen(static_cast<quint32>(openTimer.elapsed()), true, ioModeMetadata);
+    emit eventDriveOpen(static_cast<quint32>(openTimer.elapsed() - (helperLaunchMs - launchBeforeOpenMs)),
+                        true, ioModeMetadata);
     
     // Emit detailed direct I/O attempt info for performance analysis
     auto directIOInfo = _file->GetDirectIOInfo();

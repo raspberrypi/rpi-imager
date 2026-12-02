@@ -65,7 +65,8 @@ TIMELINE_EVENT_COLOURS = {
     'driveListPoll': '#9C27B0', 'driveOpen': '#9C27B0',
     'driveUnmount': '#9C27B0', 'driveUnmountVolumes': '#9C27B0',
     'driveDiskClean': '#9C27B0', 'driveRescan': '#9C27B0',
-    'driveFormat': '#9C27B0',
+    'driveFormat': '#9C27B0', 'driveAuthorization': '#9C27B0',
+    'helperLaunch': '#9E9E9E',
     # Recovery events (orange/red for warnings)
     'queueDepthReduction': '#FF9800', 'syncFallbackActivated': '#FF5722',
     'drainAndHotSwap': '#FF9800', 'watchdogRecovery': '#F44336',
@@ -104,7 +105,8 @@ THROUGHPUT_EVENT_COLOURS = {
     'driveListPoll': '#7B1FA2', 'driveOpen': '#7B1FA2',
     'driveUnmount': '#7B1FA2', 'driveUnmountVolumes': '#7B1FA2',
     'driveDiskClean': '#7B1FA2', 'driveRescan': '#7B1FA2',
-    'driveFormat': '#7B1FA2',
+    'driveFormat': '#7B1FA2', 'driveAuthorization': '#7B1FA2',
+    'helperLaunch': '#757575',
     # Recovery
     'queueDepthReduction': '#FF9800', 'syncFallbackActivated': '#FF5722',
     'drainAndHotSwap': '#FF9800', 'watchdogRecovery': '#F44336',
@@ -843,7 +845,7 @@ def print_cycles(cycles: list) -> None:
         
         # Key events
         key_event_types = {
-            'driveOpen', 'driveUnmount', 'cacheLookup', 'directIOAttempt',
+            'helperLaunch', 'driveOpen', 'driveUnmount', 'cacheLookup', 'directIOAttempt',
             'pipelineDecompressionTime', 'pipelineWriteWaitTime', 'finalSync', 'deviceClose',
             # Recovery events
             'queueDepthReduction', 'syncFallbackActivated', 'drainAndHotSwap',

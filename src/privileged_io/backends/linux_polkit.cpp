@@ -136,6 +136,7 @@ struct LinuxPolkitBackend::State {
     // Atomic so helperActive() can read it without the mutex, which a
     // connect holds for as long as the polkit prompt is open.
     std::atomic<bool> connected{false};
+    std::atomic<std::uint64_t> helper_start_ms{0};
     bool adopted = false;
     wire::DuplexConnection duplex;
 
@@ -201,6 +202,15 @@ bool ensureConnectedImpl(LinuxPolkitBackend::State* st, proto_ns::ErrorInfo& err
         st->duplex.attach(std::make_unique<wire::LinuxSocketStream>(st->sock));
         return true;
     }
+
+    struct StartTimer {
+        std::atomic<std::uint64_t>& total;
+        std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
+        ~StartTimer() {
+            total += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - began).count());
+        }
+    } startTimer{st->helper_start_ms};
 
     const std::string appimage = clientAppImagePath();
     const std::string helper = appimage.empty() ? resolveHelperPath(st->options.helper_exe_path)
@@ -341,6 +351,12 @@ RpcResult callRpcLocked(LinuxPolkitBackend::State* st,
 
 bool LinuxPolkitBackend::helperActive() const {
     return state_->connected.load() && state_->duplex.isAttached();
+}
+
+IPrivilegedWriter::HelperStart LinuxPolkitBackend::takeHelperStart() {
+    HelperStart start;
+    start.totalMs = state_->helper_start_ms.exchange(0);
+    return start;
 }
 
 Result<proto_ns::HelperStatus> LinuxPolkitBackend::queryHelperStatus() {

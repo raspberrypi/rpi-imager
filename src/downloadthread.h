@@ -242,6 +242,7 @@ signals:
     void eventDriveUnmount(quint32 durationMs, bool success);
     void eventDriveUnmountVolumes(quint32 durationMs, bool success);  // Windows volume unmounting
     void eventDriveDiskClean(quint32 durationMs, bool success);       // Windows disk cleaning
+    void eventHelperLaunch(quint32 durationMs, bool success, QString metadata);
     void eventDriveRescan(quint32 durationMs, bool success);          // Windows disk rescan
     void eventDriveOpen(quint32 durationMs, bool success, QString metadata);
     void eventDriveAuthorization(quint32 durationMs, bool success);   // Privilege escalation timing

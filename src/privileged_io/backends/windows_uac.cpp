@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -130,6 +131,8 @@ struct WindowsUacBackend::State {
     // Atomic so helperActive() can read it without the mutex, which a
     // connect holds for as long as the UAC prompt is open.
     std::atomic<bool> connected{false};
+    std::atomic<std::uint64_t> helper_start_ms{0};
+    std::atomic<std::uint64_t> helper_prompt_ms{0};
     wire::DuplexConnection duplex;
 
     // Bulk plane.
@@ -168,6 +171,15 @@ bool ensureConnectedImpl(WindowsUacBackend::State* st,
         return true;
     }
 
+    struct StartTimer {
+        std::atomic<std::uint64_t>& total;
+        std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
+        ~StartTimer() {
+            total += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - began).count());
+        }
+    } startTimer{st->helper_start_ms};
+
     // Unique, unpredictable pipe name. The helper is launched with this name
     // and creates the server end; we connect as the client.
     GUID guid{};
@@ -189,7 +201,13 @@ bool ensureConnectedImpl(WindowsUacBackend::State* st,
     sei.nShow = SW_HIDE;
 
     allowAdministratorsToShareHandles();
-    if (!ShellExecuteExW(&sei)) {
+    // Blocks for Windows' whole consent sequence, the user's decision being
+    // only part of it, until the elevated process exists.
+    const auto prompt_began = std::chrono::steady_clock::now();
+    const BOOL launched = ShellExecuteExW(&sei);
+    st->helper_prompt_ms += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - prompt_began).count());
+    if (!launched) {
         const DWORD gle = GetLastError();
         if (gle == ERROR_CANCELLED) {
             err = makeError(proto_ns::ERROR_HELPER_INSTALL_REJECTED,
@@ -272,6 +290,14 @@ bool callRpcLocked(WindowsUacBackend::State* st,
 
 bool WindowsUacBackend::helperActive() const {
     return state_->connected.load() && state_->duplex.isAttached();
+}
+
+IPrivilegedWriter::HelperStart WindowsUacBackend::takeHelperStart() {
+    HelperStart start;
+    start.totalMs = state_->helper_start_ms.exchange(0);
+    start.promptMs = state_->helper_prompt_ms.exchange(0);
+    start.promptKnown = true;
+    return start;
 }
 
 Result<proto_ns::HelperStatus> WindowsUacBackend::queryHelperStatus() {

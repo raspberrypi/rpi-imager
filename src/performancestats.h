@@ -125,7 +125,12 @@ public:
         // prepareDevice time, hashDevice time. Emitted once per session.
         HelperSessionSummary,
 
-        _Count                 // Sentinel for array sizing
+        // Starting the privileged helper on first use: the system's
+        // elevation sequence and the helper's own start-up, split in the
+        // metadata. Taken out of whichever drive step started it.
+        HelperLaunch,
+
+        _Count                // Sentinel for array sizing
     };
     Q_ENUM(EventType)
 

@@ -63,6 +63,7 @@ public:
     Result<void> uninstallHelper() override;
     BackendKind  backend() const override { return BackendKind::FaultInjecting; }
     bool         helperActive() const override { return inner_->helperActive(); }
+    HelperStart  takeHelperStart() override { return inner_->takeHelperStart(); }
     std::string  backendDescription() const override;
 
     // ---- Drive enumeration (forwarded)

@@ -1426,6 +1426,10 @@ void ImageWriter::_configureWriteThread()
             this, [this](quint32 durationMs, bool success){
                 _performanceStats->recordEvent(PerformanceStats::EventType::DriveDiskClean, durationMs, success);
             });
+    connect(_thread, &DownloadThread::eventHelperLaunch,
+            this, [this](quint32 durationMs, bool success, QString metadata){
+                _performanceStats->recordEvent(PerformanceStats::EventType::HelperLaunch, durationMs, success, metadata);
+            });
     connect(_thread, &DownloadThread::eventDriveRescan,
             this, [this](quint32 durationMs, bool success){
                 _performanceStats->recordEvent(PerformanceStats::EventType::DriveRescan, durationMs, success);

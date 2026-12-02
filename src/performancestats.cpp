@@ -495,6 +495,7 @@ QString PerformanceStats::eventTypeName(EventType type)
         case EventType::RpibootFastbootWait: return "rpibootFastbootWait";
         case EventType::FastbootDeviceOpen: return "fastbootDeviceOpen";
         case EventType::HelperSessionSummary: return "helperSessionSummary";
+        case EventType::HelperLaunch: return "helperLaunch";
 
         default: return "unknown";
     }

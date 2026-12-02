@@ -139,6 +139,18 @@ public:
     // blocks, even while a connect is waiting on that prompt.
     virtual bool helperActive() const { return true; }
 
+    // Time calls have spent starting the helper since this was last read. A
+    // caller timing a step subtracts it, or the launch is reported as the
+    // step being slow. promptMs is the part spent in the system's elevation
+    // sequence, where the backend can tell; Linux cannot, as pkexec shows
+    // its prompt asynchronously.
+    struct HelperStart {
+        std::uint64_t totalMs = 0;
+        std::uint64_t promptMs = 0;
+        bool promptKnown = false;
+    };
+    virtual HelperStart takeHelperStart() { return {}; }
+
     // -------------------------------------------------------------------
     // Drive enumeration
     // -------------------------------------------------------------------
