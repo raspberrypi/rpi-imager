@@ -82,9 +82,7 @@ InProcessTestBackend::~InProcessTestBackend() {
     lk.unlock();
 
     for (auto& [_, sess] : sessions) {
-        sess->stop.store(true);
-        sess->queue_cv.notify_all();
-        if (sess->worker.joinable()) sess->worker.join();
+        stopWorker(sess.get());
         sess->file.close();
         if (sess->owns_tempfile && !sess->device_path.empty()) {
             std::error_code ec;
@@ -367,10 +365,8 @@ Result<proto_ns::SessionStats> InProcessTestBackend::closeSession(
         sessions_.erase(it);
     }
 
-    // Stop the worker, drain anything queued (callbacks fire before we exit).
-    sess->stop.store(true);
-    sess->queue_cv.notify_all();
-    if (sess->worker.joinable()) sess->worker.join();
+    // Callbacks for anything still queued fire before this returns.
+    stopWorker(sess.get());
 
     sess->file.close();
     if (sess->owns_tempfile && !sess->device_path.empty()) {
@@ -412,6 +408,17 @@ InProcessTestBackend::Session* InProcessTestBackend::sessionOrNull(
     std::lock_guard<std::mutex> lk(sessions_mutex_);
     auto it = sessions_.find(sid.v());
     return it == sessions_.end() ? nullptr : it->second.get();
+}
+
+void InProcessTestBackend::stopWorker(Session* s) {
+    {
+        // Set under the worker's lock: otherwise the notify can land between
+        // its predicate check and its sleep, and join() waits forever.
+        std::lock_guard<std::mutex> lk(s->queue_mutex);
+        s->stop.store(true);
+    }
+    s->queue_cv.notify_all();
+    if (s->worker.joinable()) s->worker.join();
 }
 
 void InProcessTestBackend::workerLoop(Session* s) {

@@ -152,6 +152,7 @@ private:
 
     Session* sessionOrNull(const proto_ns::SessionId&);
     void workerLoop(Session* s);
+    static void stopWorker(Session* s);
     void releaseSlot(Session* s, std::uint32_t idx);
     static proto_ns::ErrorInfo makeError(proto_ns::ErrorCode code,
                                           const std::string& detail,
