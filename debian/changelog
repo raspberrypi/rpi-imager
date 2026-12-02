@@ -10,6 +10,10 @@ rpi-imager (2.1.0~rc3-1) unstable; urgency=medium
       automatic bootstrap.
     - Installing the driver binds a board that is already connected; a
       replug is needed only if it does not appear.
+  * Performance data:
+    - Starting the privileged helper, elevation prompt included, is reported
+      as its own helperLaunch event instead of inflating the drive clean,
+      open and authorisation timings.
 
  -- Tom Dewey <tom.dewey@raspberrypi.com>  Wed, 02 Dec 2026 13:14:38 +0000
 
