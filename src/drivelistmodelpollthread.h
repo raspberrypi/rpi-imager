@@ -122,6 +122,9 @@ protected:
     mutable QMutex _mutex;
     QWaitCondition _modeChanged;
     bool _rescanRequested = false;  // set by requestImmediateRescan, read inside _mutex
+    // Poll thread only. A board stays driverless for every poll it is
+    // plugged in, so only the change is reported.
+    bool _bootDeviceLackedDriver = false;
 
     // Fastboot device cache — lives on poll thread, no mutex needed
     struct FastbootStorageInfo {
@@ -144,6 +147,7 @@ protected:
     // can be driven against a bus a test describes -- the identification
     // below decides whether a device is offered as somewhere to write.
     virtual std::unique_ptr<rpiboot::IUsbContext> makeUsbContext();
+    virtual bool bootDeviceLacksDriver();
 
     // The fastboot half of a scan: enumerate, identify, cache, and append
     // whatever storage the genuine Pi gadgets report.
@@ -163,6 +167,10 @@ signals:
      * @param durationMs Time taken for drive enumeration
      */
     void eventDriveListPoll(quint32 durationMs);
+
+    // A board in USB boot mode is connected with no driver bound. libusb on
+    // Windows does not list such a board, so it never joins the drive list.
+    void usbBootDeviceWithoutDriver();
 };
 
 #endif // DRIVELISTMODELPOLLTHREAD_H

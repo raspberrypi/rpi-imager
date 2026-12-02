@@ -926,6 +926,7 @@ protected:
     // Auto-bootstrap tracking
     QSet<QString> _bootstrappingDevices;           // port path keys in progress
     QMap<QString, RpibootThread*> _activeBootstrapThreads;
+    QSet<QString> _bootstrapsMissingDriver;
 
     QString _pubKeyFileName();
     QString _privKeyFileName();

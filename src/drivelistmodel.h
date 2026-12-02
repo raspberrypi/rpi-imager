@@ -128,6 +128,7 @@ signals:
     void deviceRemoved(const QString &device);
     void eventDriveListPoll(quint32 durationMs);
     void connectedRpibootChipsChanged(const QStringList &chips);
+    void usbBootDeviceWithoutDriver();
     
     /**
      * @brief Emitted when the lastError property changes

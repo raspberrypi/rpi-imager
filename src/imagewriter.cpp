@@ -441,6 +441,14 @@ ImageWriter::ImageWriter(QObject *parent)
     connect(&_drivelist, &DriveListModel::rpibootDeviceDetected,
             this, &ImageWriter::onRpibootDeviceDetected);
 
+    // The board never reaches the drive list, so this is the only point at
+    // which the user can be told why it is not there.
+    connect(&_drivelist, &DriveListModel::usbBootDeviceWithoutDriver, this, [this]() {
+        qDebug() << "USB boot device connected with no driver bound";
+        _usbDriverMissing = true;
+        emit error(tr("The Raspberry Pi USB boot driver is not installed."));
+    });
+
     // Connect drive list poll timing events for performance tracking
     // Only record polls that take longer than 200ms to avoid noise from normal fast polls
     connect(&_drivelist, &DriveListModel::eventDriveListPoll,
@@ -866,6 +874,11 @@ void ImageWriter::onRpibootDeviceDetected(const QString &deviceId,
             [this, ppKey](const QString &fastbootId) {
                 onBootstrapComplete(ppKey, fastbootId);
             });
+    connect(thread, &RpibootThread::usbDriverMissing, this,
+            [this, ppKey]() {
+                _usbDriverMissing = true;
+                _bootstrapsMissingDriver.insert(ppKey);
+            });
     connect(thread, &RpibootThread::error, this,
             [this, ppKey](const QString &msg) {
                 onBootstrapError(ppKey, msg);
@@ -928,6 +941,12 @@ void ImageWriter::onBootstrapError(const QString &portPathKey, const QString &ms
         qDebug() << "Auto-bootstrap: resuming drive scan after error";
         _drivelist.resumePolling();
     }
+
+    // Other bootstrap failures stay in the log, since nothing the user asked
+    // for has failed. A missing driver is the exception: the board can never
+    // be written until it is installed.
+    if (_bootstrapsMissingDriver.remove(portPathKey))
+        emit error(msg);
 }
 
 QUrl ImageWriter::resolveFlashSource() const
@@ -1055,7 +1074,7 @@ void ImageWriter::installUsbDriver()
             if (result == R::Installed) {
                 self->_usbDriverMissing = false;
                 emit self->usbDriverInstallFinished(true,
-                    tr("The driver is installed. Unplug the device, plug it in again, then write again."));
+                    tr("The driver is installed. If your device does not appear within a few seconds, unplug it and plug it in again."));
             } else if (result == R::Declined) {
                 emit self->usbDriverInstallFinished(false,
                     tr("The driver was not installed because administrator permission was not given."));

@@ -17,7 +17,9 @@
 #include <wbemidl.h>
 #include <oleauto.h>
 #include <iphlpapi.h>
+#include <cfgmgr32.h>
 #include <string>
+#include <vector>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -990,6 +992,41 @@ bool canReadFile(const QString &path)
 {
     QFile probe(path);
     return probe.open(QIODevice::ReadOnly);
+}
+
+bool isUsbDeviceWithoutDriver(quint16 vendorId, quint16 productId)
+{
+    const ULONG filter = CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT;
+    ULONG length = 0;
+    if (CM_Get_Device_ID_List_SizeW(&length, L"USB", filter) != CR_SUCCESS || length == 0)
+        return false;
+    std::vector<wchar_t> ids(length);
+    if (CM_Get_Device_ID_ListW(L"USB", ids.data(), length, filter) != CR_SUCCESS)
+        return false;
+
+    // A composite device's interfaces carry "&MI_nn" after the IDs.
+    const QString wanted = QStringLiteral("USB\\VID_%1&PID_%2")
+        .arg(vendorId, 4, 16, QLatin1Char('0'))
+        .arg(productId, 4, 16, QLatin1Char('0'));
+    for (const wchar_t *id = ids.data(); *id; id += wcslen(id) + 1) {
+        const QString instance = QString::fromWCharArray(id);
+        if (!instance.startsWith(wanted, Qt::CaseInsensitive))
+            continue;
+        const QChar next = instance.size() > wanted.size() ? instance.at(wanted.size()) : QChar();
+        if (next != QLatin1Char('\\') && next != QLatin1Char('&'))
+            continue;
+
+        DEVINST node = 0;
+        ULONG status = 0;
+        ULONG problem = 0;
+        if (CM_Locate_DevNodeW(&node, const_cast<DEVINSTID_W>(id), CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS
+            || CM_Get_DevNode_Status(&status, &problem, node, 0) != CR_SUCCESS)
+            continue;
+        if ((status & DN_HAS_PROBLEM)
+            && (problem == CM_PROB_FAILED_INSTALL || problem == CM_PROB_NOT_CONFIGURED))
+            return true;
+    }
+    return false;
 }
 
 } // namespace PlatformQuirks

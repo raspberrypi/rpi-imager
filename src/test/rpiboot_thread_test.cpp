@@ -211,7 +211,14 @@ public:
     std::string firmwareError;
     bool noFirmwareManager = false;
 
+    bool gadgetLacksDriver = false;
+
 protected:
+    bool fastbootGadgetLacksDriver() override
+    {
+        return gadgetLacksDriver;
+    }
+
     std::unique_ptr<rpiboot::IUsbContext> makeUsbContext() override
     {
         if (busUnavailable)
@@ -1373,6 +1380,58 @@ TEST_CASE("Cancelling during the file server says nothing to the user",
     CHECK_FALSE(t.runPhase(rpiboot::SideloadMode::Fastboot, fbId, bcDiag, fsDiag));
 
     INFO("errors: " << log.errors.join(" | ").toStdString());
+    CHECK(log.errors.isEmpty());
+}
+
+TEST_CASE("A gadget that never appears for want of a driver asks for one",
+          "[rpiboot][phase][fileserver][driver]")
+{
+    // The boot ROM opens through Windows' own WinUSB binding, so the only
+    // sign of the missing driver is a fastboot gadget the scanner never sees.
+    FirmwareDir fw;
+    rpiboot::testing::MockUsbTransport mock;
+
+    TestableRpibootThread t{chosenDevice(), rpiboot::SideloadMode::Fastboot};
+    t.firmwareDir = fw.path();
+    t.bus.bootDevices = { bootedBoard() };
+    t.bus.transport = &mock;
+    t.gadgetLacksDriver = true;
+
+    SignalLog log;
+    log.attach(&t);
+    int driverMissing = 0;
+    QObject::connect(&t, &RpibootThread::usbDriverMissing, [&] { ++driverMissing; });
+
+    QString fbId, bcDiag, fsDiag;
+    CHECK_FALSE(t.runPhase(rpiboot::SideloadMode::Fastboot, fbId, bcDiag, fsDiag));
+
+    CHECK(driverMissing == 1);
+    REQUIRE(log.errors.size() == 1);
+    CHECK(log.errors.last().contains(QStringLiteral("driver")));
+}
+
+TEST_CASE("Cancelling while the gadget lacks a driver asks for nothing",
+          "[rpiboot][phase][fileserver][driver][cancel]")
+{
+    FirmwareDir fw;
+    rpiboot::testing::MockUsbTransport mock;
+
+    TestableRpibootThread t{chosenDevice(), rpiboot::SideloadMode::Fastboot};
+    t.firmwareDir = fw.path();
+    t.bus.bootDevices = { bootedBoard() };
+    t.bus.transport = &mock;
+    t.bus.onFirstRead = [&t] { t.cancel(); };
+    t.gadgetLacksDriver = true;
+
+    SignalLog log;
+    log.attach(&t);
+    int driverMissing = 0;
+    QObject::connect(&t, &RpibootThread::usbDriverMissing, [&] { ++driverMissing; });
+
+    QString fbId, bcDiag, fsDiag;
+    CHECK_FALSE(t.runPhase(rpiboot::SideloadMode::Fastboot, fbId, bcDiag, fsDiag));
+
+    CHECK(driverMissing == 0);
     CHECK(log.errors.isEmpty());
 }
 

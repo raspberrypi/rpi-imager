@@ -26,6 +26,7 @@
 #endif
 #include "rpiboot/rpiboot_scanner.h"
 #include "rpiboot/libusb_transport.h"
+#include "platformquirks.h"
 #include "fastboot/fastboot_protocol.h"
 #include <set>
 #include <sstream>
@@ -294,6 +295,11 @@ void DriveListModelPollThread::run()
         if (_rpibootEnabled.load(std::memory_order_relaxed)) {
             auto rpibootDevices = rpiboot::scanRpibootDevices();
             driveList.insert(driveList.end(), rpibootDevices.begin(), rpibootDevices.end());
+
+            const bool lacksDriver = bootDeviceLacksDriver();
+            if (lacksDriver && !_bootDeviceLackedDriver)
+                emit usbBootDeviceWithoutDriver();
+            _bootDeviceLackedDriver = lacksDriver;
         }
 
         // Fastboot-mode compute modules, if the scan is switched on.
@@ -342,6 +348,18 @@ std::unique_ptr<rpiboot::IUsbContext> DriveListModelPollThread::makeUsbContext()
         // No USB, no permissions. The rest of the drive list is unaffected.
         return nullptr;
     }
+}
+
+bool DriveListModelPollThread::bootDeviceLacksDriver()
+{
+    using rpiboot::ChipGeneration;
+    for (const ChipGeneration chip : {ChipGeneration::BCM2836_7, ChipGeneration::BCM2711,
+                                      ChipGeneration::BCM2712}) {
+        if (PlatformQuirks::isUsbDeviceWithoutDriver(rpiboot::BROADCOM_VID,
+                                                     static_cast<quint16>(chip)))
+            return true;
+    }
+    return false;
 }
 
 void DriveListModelPollThread::appendFastbootDevices(std::vector<Drivelist::DeviceDescriptor> &driveList)

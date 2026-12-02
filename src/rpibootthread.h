@@ -72,6 +72,11 @@ protected:
     // which is as far as a test could follow it.
     virtual std::unique_ptr<rpiboot::FirmwareManager> makeFirmwareManager();
 
+    // A gadget with no driver bound can be invisible to the scanner, so a
+    // missing driver surfaces as a gadget that never appeared.
+    virtual bool fastbootGadgetLacksDriver();
+    void reportDriverMissing();
+
 // Protected rather than private for the same reason FastbootFlashThread's
 // are: these decide whether a board is about to be reflashed and what is
 // sent to it, and every one of them already takes or returns plain data.

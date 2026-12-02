@@ -7,6 +7,7 @@
 #include "rpiboot/libusb_transport.h"
 #include "rpiboot/rpiboot_protocol.h"
 #include "rpiboot/firmware_manager.h"
+#include "platformquirks.h"
 
 #include <QDebug>
 #include <QElapsedTimer>
@@ -44,13 +45,23 @@ void RpibootThread::reportOpenFailure(const rpiboot::IUsbContext *ctx, const QSt
     using Failure = rpiboot::IUsbContext::OpenFailure;
     const Failure why = ctx ? ctx->lastOpenFailure() : Failure::None;
     if (why == Failure::DriverMissing) {
-        emit usbDriverMissing();
-        emit error(tr("The Raspberry Pi USB boot driver is not installed."));
+        reportDriverMissing();
     } else if (why == Failure::AccessDenied) {
         emit error(tr("Raspberry Pi Imager was not given permission to use the USB device."));
     } else {
         emit error(fallback);
     }
+}
+
+void RpibootThread::reportDriverMissing()
+{
+    emit usbDriverMissing();
+    emit error(tr("The Raspberry Pi USB boot driver is not installed."));
+}
+
+bool RpibootThread::fastbootGadgetLacksDriver()
+{
+    return PlatformQuirks::isUsbDeviceWithoutDriver(rpiboot::FASTBOOT_VID, rpiboot::FASTBOOT_PID);
 }
 
 std::unique_ptr<rpiboot::IUsbContext> RpibootThread::makeUsbContext()
@@ -268,7 +279,11 @@ bool RpibootThread::runPhase(rpiboot::SideloadMode mode,
             emit eventRpibootProtocol(static_cast<quint32>(phaseTimer.elapsed()), false,
                                       QStringLiteral("fs_usb=[%1] %2").arg(fileServeDiag,
                                       QString::fromStdString(protocol.lastError())));
-            if (!_cancelled.load())
+            if (_cancelled.load())
+                return false;
+            if (mode == SideloadMode::Fastboot && fastbootGadgetLacksDriver())
+                reportDriverMissing();
+            else
                 emit error(tr("rpiboot protocol failed: %1")
                            .arg(QString::fromStdString(protocol.lastError())));
             return false;
@@ -298,7 +313,10 @@ bool RpibootThread::runPhase(rpiboot::SideloadMode mode,
 
         if (!_nextStageFound.load() && !_cancelled.load()) {
             emit eventFastbootWait(static_cast<quint32>(phaseTimer.elapsed()), false);
-            emit error(tr("Timed out waiting for fastboot device to appear."));
+            if (fastbootGadgetLacksDriver())
+                reportDriverMissing();
+            else
+                emit error(tr("Timed out waiting for fastboot device to appear."));
             return false;
         }
         // Only when the device actually turned up. Cancelling reaches here
