@@ -22,7 +22,10 @@ prune-build-tree:
 		debian/com.raspberrypi.rpi-imager.metainfo.xml
 	rm -f debian/files debian/*.substvars debian/*.debhelper.log \
 		debian/debhelper-build-stamp debian/*debhelper*
-	rm -rf build build-* obj-*
+# Only the AppImage and embedded scripts' own build trees: any other
+# build-* here is a developer's, and the source package comes from
+# git archive, so leaving one cannot reach it.
+	rm -rf build-x86_64 build-aarch64 build-armhf build-cli-* build-embedded-*
 	rm -f rpi-imager-embedded*.deb qt/language_filters.json \
 		src/.qmlls.ini
 	rm -f doc/performance/*.html
