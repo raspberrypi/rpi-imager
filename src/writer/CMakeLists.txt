@@ -174,6 +174,8 @@ add_executable(rpi-imager-writer
     server/mac/RpiImagerWriterProtocol.m
     server/mac/disk_arbitration.h
     server/mac/disk_arbitration.mm
+    server/mac/client_signature.h
+    server/mac/client_signature.mm
     server/mac/service_impl.mm
     # §5 - block-device enumeration runs on the helper side. The same
     # DiskArbitration/IOKit source the client compiles in is reused
@@ -196,6 +198,14 @@ target_link_libraries(rpi-imager-writer PRIVATE
     "-framework IOKit"
     "-framework Cocoa"
 )
+
+# The switch that lets an unsigned client connect exists only in a build that
+# asks for it, never in a release.
+option(RPI_IMAGER_WRITER_DEV_MODE
+    "Let RPI_IMAGER_WRITER_DEV=1 skip the helper's client signature check" OFF)
+if(RPI_IMAGER_WRITER_DEV_MODE)
+    target_compile_definitions(rpi-imager-writer PRIVATE RPI_IMAGER_WRITER_ALLOW_DEV_MODE)
+endif()
 
 target_compile_features(rpi-imager-writer PRIVATE cxx_std_20)
 target_compile_options(rpi-imager-writer PRIVATE

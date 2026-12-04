@@ -13,6 +13,9 @@
   /Library/LaunchDaemons (system-wide) and run as root, registered
   via SMAppService.daemon.
 
+  Configure the build with -DRPI_IMAGER_WRITER_DEV_MODE=ON: only then does
+  the helper honour RPI_IMAGER_WRITER_DEV below.
+
   Install:
     cp build/com.raspberrypi.rpi-imager.writer.plist \
        ~/Library/LaunchAgents/

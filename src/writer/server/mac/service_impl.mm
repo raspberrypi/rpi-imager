@@ -14,6 +14,7 @@
 
 #include "drivelist/drivelist.h"
 #include "disk_arbitration.h"
+#include "client_signature.h"
 #include <os/log.h>
 #include <bsm/libbsm.h>
 #include <sys/mount.h>
@@ -242,6 +243,9 @@ struct OpenSession {
     int fd = -1;
     std::string device_path;
     pid_t client_pid = 0;
+    // The connection that opened it; never dereferenced. A PID can be reused
+    // and tokens are sequential, so neither says whose session this is.
+    const void* owner = nullptr;
     std::string client_signing_identifier;
     std::atomic<std::uint64_t> bytes_written{0};
 
@@ -366,11 +370,16 @@ void scheduleIdleExitOnIdleQueue() {
     dispatch_resume(t);
 }
 
-// Count current sessions owned by a specific client PID.
-std::size_t sessionsForPid(pid_t pid) {
+// Identifies the connection whose request is being served.
+const void* callingConnection() {
+    return (__bridge const void*)NSXPCConnection.currentConnection;
+}
+
+// Count current sessions opened by one connection.
+std::size_t sessionsForOwner(const void* owner) {
     std::size_t n = 0;
     for (const auto& [_, sess] : sessionTable()) {
-        if (sess && sess->client_pid == pid) ++n;
+        if (sess && sess->owner == owner) ++n;
     }
     return n;
 }
@@ -441,6 +450,10 @@ void auditLogf(NSString* fmt, ...) {
     struct tm tm_buf;
     localtime_r(&now, &tm_buf);
     strftime(ts, sizeof(ts), "%Y-%m-%dT%H:%M:%S%z", &tm_buf);
+
+    // One record, one line: clients choose some of what is logged.
+    msg = [[msg componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet]
+        componentsJoinedByString:@"?"];
 
     NSString* line = [NSString stringWithFormat:@"%s pid=%d %@\n",
                        ts, getpid(), msg];
@@ -768,8 +781,24 @@ bool clientPassesRequirement(NSXPCConnection* connection) {
     }
 
     OSStatus checkStatus = SecCodeCheckValidity(code, kSecCSDefaultFlags, req);
+    std::string fault;
+    if (checkStatus == errSecSuccess) {
+        SecStaticCodeRef on_disk = NULL;
+        if (SecCodeCopyStaticCode(code, kSecCSDefaultFlags, &on_disk) == errSecSuccess && on_disk) {
+            fault = rpi_imager::writer::clientSignatureFault(on_disk);
+            CFRelease(on_disk);
+        } else {
+            fault = "no static code";
+        }
+    }
     CFRelease(code);
     CFRelease(req);
+
+    if (!fault.empty()) {
+        os_log_error(OS_LOG_DEFAULT,
+            "rpi-imager-writer: client signature refused: %{public}s", fault.c_str());
+        return false;
+    }
 
     if (checkStatus != errSecSuccess) {
         os_log_error(OS_LOG_DEFAULT,
@@ -791,11 +820,15 @@ bool clientPassesRequirement(NSXPCConnection* connection) {
 shouldAcceptNewConnection:(NSXPCConnection*)connection {
     (void)listener;
 
-    // SECURITY: validate the connecting client's code signature.
-    // Dev mode (RPI_IMAGER_WRITER_DEV=1) bypasses this; production
-    // builds always validate.
+    // SECURITY: validate the connecting client's code signature. Only a
+    // build configured with RPI_IMAGER_WRITER_DEV_MODE=ON has the
+    // RPI_IMAGER_WRITER_DEV=1 bypass; a release has no such switch.
+#ifdef RPI_IMAGER_WRITER_ALLOW_DEV_MODE
     char* devEnv = getenv("RPI_IMAGER_WRITER_DEV");
     bool dev_mode = devEnv && devEnv[0] == '1';
+#else
+    const bool dev_mode = false;
+#endif
 
     pid_t pid = connection.processIdentifier;
 
@@ -825,12 +858,13 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
     // Avoids leaks if the GUI crashes mid-write or the user quits the
     // app without explicit teardown.
     pid_t pid_for_handler = pid;
+    const void* owner_for_handler = (__bridge const void*)connection;
     connection.invalidationHandler = ^{
         std::vector<std::uint64_t> orphaned;
         {
             std::lock_guard<std::mutex> lk(sessionMutex());
             for (auto& [token_id, sess] : sessionTable()) {
-                if (sess && sess->client_pid == pid_for_handler) {
+                if (sess && sess->owner == owner_for_handler) {
                     orphaned.push_back(token_id);
                 }
             }
@@ -1014,6 +1048,13 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
 
     std::string path = devicePath.UTF8String;
 
+    // The same bounds as openDevice: the unmount is forced.
+    if (!isValidDiskPath(path) || isSystemDiskPath(path)) {
+        auditLogf(@"REJECT unmount path=%s pid=%d", path.c_str(), client_pid);
+        reply(NO, @"unmountDevice: not a removable disk node", 0);
+        return;
+    }
+
     // DiskArbitration must run on the helper main run loop. NSXPC may
     // deliver this method on a worker thread; hop to the main queue
     // asynchronously so we never dispatch_sync(main) while the main
@@ -1117,7 +1158,7 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
     // Enforce max concurrent sessions per client.
     {
         std::lock_guard<std::mutex> lk(sessionMutex());
-        if (sessionsForPid(client_pid) >= kMaxSessionsPerClient) {
+        if (sessionsForOwner(callingConnection()) >= kMaxSessionsPerClient) {
             auditLogf(@"REJECT openDevice path=%s pid=%d ident=%s reason=too-many-sessions",
                       path.c_str(), client_pid, client_ident.c_str());
             reply(0,
@@ -1162,6 +1203,7 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
         sess->fd = fd;
         sess->device_path = path;
         sess->client_pid = client_pid;
+        sess->owner = (__bridge const void*)conn;
         sess->client_signing_identifier = client_ident;
         // Per-session concurrent queue + bounded-parallelism semaphore
         // for the bulk-write async path. Created here so the helper
@@ -1185,7 +1227,8 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
     {
         std::lock_guard<std::mutex> lk(sessionMutex());
         auto it = sessionTable().find(sessionToken);
-        if (it == sessionTable().end() || !it->second) {
+        if (it == sessionTable().end() || !it->second
+            || it->second->owner != callingConnection()) {
             reply(0, @"queryDeviceSize: unknown session token");
             return;
         }
@@ -1220,7 +1263,8 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
     {
         std::lock_guard<std::mutex> lk(sessionMutex());
         auto it = sessionTable().find(sessionToken);
-        if (it == sessionTable().end() || !it->second) {
+        if (it == sessionTable().end() || !it->second
+            || it->second->owner != callingConnection()) {
             reply(nil, @"readAt: unknown session token", 0);
             return;
         }
@@ -1266,7 +1310,8 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
     {
         std::lock_guard<std::mutex> lk(sessionMutex());
         auto it = sessionTable().find(sessionToken);
-        if (it == sessionTable().end() || !it->second) {
+        if (it == sessionTable().end() || !it->second
+            || it->second->owner != callingConnection()) {
             reply(0, @"writeAt: unknown session token", 0);
             return;
         }
@@ -1338,7 +1383,8 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
     {
         std::lock_guard<std::mutex> lk(sessionMutex());
         auto it = sessionTable().find(sessionToken);
-        if (it == sessionTable().end() || !it->second) {
+        if (it == sessionTable().end() || !it->second
+            || it->second->owner != callingConnection()) {
             reply(nil, @"mapBulkBuffer: unknown session token");
             return;
         }
@@ -1470,7 +1516,8 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
     {
         std::lock_guard<std::mutex> lk(sessionMutex());
         auto it = sessionTable().find(sessionToken);
-        if (it == sessionTable().end() || !it->second) {
+        if (it == sessionTable().end() || !it->second
+            || it->second->owner != callingConnection()) {
             reply(0, @"bulkWriteFromBuffer: unknown session token", 0);
             return;
         }
@@ -1633,7 +1680,8 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
     {
         std::lock_guard<std::mutex> lk(sessionMutex());
         auto it = sessionTable().find(sessionToken);
-        if (it == sessionTable().end() || !it->second) {
+        if (it == sessionTable().end() || !it->second
+            || it->second->owner != callingConnection()) {
             reply(nil, 0, @"hashDeviceSha256: unknown session token", 0);
             return;
         }
@@ -1730,7 +1778,8 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
     {
         std::lock_guard<std::mutex> lk(sessionMutex());
         auto it = sessionTable().find(sessionToken);
-        if (it == sessionTable().end() || !it->second) {
+        if (it == sessionTable().end() || !it->second
+            || it->second->owner != callingConnection()) {
             reply(NO, @"syncSession: unknown session token", 0);
             return;
         }
@@ -1768,7 +1817,8 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
     {
         std::lock_guard<std::mutex> lk(sessionMutex());
         auto it = sessionTable().find(sessionToken);
-        if (it == sessionTable().end() || !it->second) {
+        if (it == sessionTable().end() || !it->second
+            || it->second->owner != callingConnection()) {
             reply(NO, @"prepareDevice: unknown session token", 0);
             return;
         }
@@ -1963,7 +2013,8 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
     {
         std::lock_guard<std::mutex> lk(sessionMutex());
         auto it = sessionTable().find(sessionToken);
-        if (it == sessionTable().end() || !it->second) {
+        if (it == sessionTable().end() || !it->second
+            || it->second->owner != callingConnection()) {
             reply(NO, nil);
             return;
         }
