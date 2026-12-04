@@ -1,3 +1,19 @@
+rpi-imager (2.1.0~rc4-1) UNRELEASED; urgency=high
+
+  * Security:
+    - Linux: the privileged helper accepted any local process as its client,
+      which could then write block devices as root, and text it logged could
+      reach a root-opened file through a symlink. The client now presents a
+      one-time token, the helper refuses system disks, and its log moved to
+      /run/rpi-imager. Affects 2.1.0-rc1 to rc3. Reported by Immanuel
+      Tikhonov.
+    - Windows: the helper accepts only \\.\PhysicalDriveN, refuses the disk
+      Windows is on, and admits only the user who launched it.
+    - macOS: the helper refuses clients without the hardened runtime, bounds
+      unmount as it does open, and ties each session to its connection.
+
+ -- Tom Dewey <tom.dewey@raspberrypi.com>  Fri, 04 Dec 2026 16:51:16 +0000
+
 rpi-imager (2.1.0~rc3-1) unstable; urgency=medium
 
   * Third release candidate for 2.1.0.
