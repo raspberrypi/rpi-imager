@@ -4,6 +4,7 @@
 #include "linux_polkit.h"
 
 #include "../wire/handshake.h"
+#include "../../linux/elevation_path.h"
 #include "../wire/linux_shared_memory.h"
 #include "../wire/linux_socket_io.h"
 #include "../wire/linux_socket_stream.h"
@@ -235,6 +236,14 @@ bool ensureConnectedImpl(LinuxPolkitBackend::State* st, proto_ns::ErrorInfo& err
     const std::string appimage = clientAppImagePath();
     const std::string helper = appimage.empty() ? resolveHelperPath(st->options.helper_exe_path)
                                                 : appimage;
+    // Asked before the password is: the helper checks again, as root.
+    if (const std::string fault = linux_elevation::elevationPathFault(helper, ::geteuid());
+        !fault.empty()) {
+        err = makeError(proto_ns::ERROR_HELPER_NOT_INSTALLED,
+                        "Not running " + helper + " as root: " + fault
+                            + ". Move Imager to a folder only you can change.");
+        return false;
+    }
     if (!appimage.empty()) {
         if (::access(helper.c_str(), X_OK) != 0) {
             err = makeError(proto_ns::ERROR_HELPER_NOT_INSTALLED,

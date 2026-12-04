@@ -12,6 +12,7 @@
 #include "../bulk_write_async.h"
 #include "../../../drivelist/drivelist.h"
 #include "../../../linux/helper_maintenance.h"
+#include "../../../linux/elevation_path.h"
 #include "../../../aligned_buffer.h"
 
 #include "wire/frame.h"
@@ -822,7 +823,6 @@ std::string socketPathFromArgs(int argc, char** argv) {
     return {};
 }
 
-// Reads exactly len bytes, or fails once deadline passes.
 bool readExactly(int fd, char* buf, std::size_t len,
                  std::chrono::steady_clock::time_point deadline) {
     std::size_t got = 0;
@@ -847,8 +847,7 @@ bool isLowerHex(const std::string& s) {
 }
 
 void serviceLoop(int client_fd, const std::string& token) {
-    // The token is the whole authentication: only the process that started
-    // pkexec has it. Nothing the client says about itself is trusted.
+    // Only the process that started pkexec has the token.
     if (!clientPresentsToken(client_fd, token, 10000)) {
         helperLog("rejected client without the session token");
         return;
@@ -859,6 +858,17 @@ void serviceLoop(int client_fd, const std::string& token) {
 }
 
 } // namespace
+
+std::string elevatedFileFault() {
+    const char* invoker = ::getenv("PKEXEC_UID");
+    const uid_t uid = invoker ? static_cast<uid_t>(std::strtoul(invoker, nullptr, 10)) : 0;
+    // The AppImage runtime sets APPIMAGE itself; pkexec passes none through.
+    // Our own executable is then inside its read-only mount, where owners
+    // are whatever the image was built with.
+    const char* appimage = ::getenv("APPIMAGE");
+    return linux_elevation::elevationPathFault(
+        appimage && appimage[0] != '\0' ? appimage : "/proc/self/exe", uid);
+}
 
 bool isClientSocketPath(const std::string& path) {
     const std::string prefix = wire::kLinuxSocketPrefix;
@@ -955,6 +965,11 @@ int RpiImagerWriterServiceMainLinux(int argc, char** argv) {
     const std::string socket_path = socketPathFromArgs(argc, argv);
     if (!isClientSocketPath(socket_path)) {
         std::fprintf(stderr, "rpi-imager-writer: refusing socket path\n");
+        return 2;
+    }
+    if (const std::string fault = elevatedFileFault(); !fault.empty()) {
+        std::fprintf(stderr, "rpi-imager-writer: refusing to run as root: %s\n", fault.c_str());
+        helperLog("refused to run: " + fault);
         return 2;
     }
     const std::string token = readSessionToken(STDIN_FILENO, 10000);

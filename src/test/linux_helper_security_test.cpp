@@ -9,6 +9,7 @@
 #include "linux/helper_log.h"
 #include "linux/service_impl.h"
 #include "../linux/helper_maintenance.h"
+#include "../linux/elevation_path.h"
 #include "wire/handshake.h"
 
 #include <cstdio>
@@ -213,4 +214,64 @@ TEST_CASE("The disk holding / is a system disk", "[privileged][linux][security]"
     const std::string why = linux_maint::systemDiskReason(node);
     INFO(node << ": " << why);
     CHECK_FALSE(why.empty());
+}
+
+TEST_CASE("A file others could replace is not run as root", "[privileged][linux][security]")
+{
+    using rpi_imager::linux_elevation::elevationPathFault;
+    const uid_t me = ::geteuid();
+    const std::string dir = tempDir();   // 0700, in sticky /tmp
+    const std::string sub = dir + "/apps";
+    const std::string file = sub + "/Imager.AppImage";
+    REQUIRE(::mkdir(sub.c_str(), 0755) == 0);
+    {
+        std::FILE* f = std::fopen(file.c_str(), "w");
+        REQUIRE(f);
+        std::fclose(f);
+    }
+    REQUIRE(::chmod(file.c_str(), 0755) == 0);
+
+    SECTION("a private file in private folders is fine, sticky /tmp above it included") {
+        CHECK(elevationPathFault(file, me) == "");
+    }
+    SECTION("a file anyone can write") {
+        REQUIRE(::chmod(file.c_str(), 0757) == 0);
+        CHECK(elevationPathFault(file, me) == file + " is writable by everyone");
+    }
+    SECTION("a folder anyone can write, where the file can be swapped") {
+        REQUIRE(::chmod(sub.c_str(), 0777) == 0);
+        CHECK(elevationPathFault(file, me) == sub + " is writable by everyone");
+    }
+    SECTION("that folder made sticky protects the file again") {
+        REQUIRE(::chmod(sub.c_str(), 01777) == 0);
+        CHECK(elevationPathFault(file, me) == "");
+    }
+    SECTION("a folder higher up counts too") {
+        REQUIRE(::chmod(dir.c_str(), 0777) == 0);
+        CHECK(elevationPathFault(file, me) == dir + " is writable by everyone");
+    }
+    SECTION("a link is judged by where it leads") {
+        const std::string link = dir + "/link";
+        REQUIRE(::chmod(sub.c_str(), 0777) == 0);
+        REQUIRE(::symlink(file.c_str(), link.c_str()) == 0);
+        CHECK(elevationPathFault(link, me) == sub + " is writable by everyone");
+        ::unlink(link.c_str());
+    }
+    SECTION("someone else's file") {
+        CHECK(elevationPathFault(file, me + 1) == file + " belongs to another user");
+    }
+    SECTION("root's files are fine for anyone") {
+        CHECK(elevationPathFault("/usr/bin/env", me + 1) == "");
+    }
+    SECTION("a missing file") {
+        CHECK(elevationPathFault(dir + "/absent", me) == "cannot resolve " + dir + "/absent");
+    }
+    SECTION("the test binary itself, as the helper checks its own") {
+        CHECK(elevationPathFault("/proc/self/exe", me) == "");
+    }
+    ::chmod(dir.c_str(), 0700);
+    ::chmod(sub.c_str(), 0700);
+    ::unlink(file.c_str());
+    ::rmdir(sub.c_str());
+    ::rmdir(dir.c_str());
 }

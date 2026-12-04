@@ -16,6 +16,10 @@ int RpiImagerWriterServiceMainLinux(int argc, char** argv);
 // until it closes. The tests drive the helper through one end of a socketpair.
 void ServeClientLinux(int client_fd);
 
+// Empty unless someone besides root and the invoking user could have
+// replaced the file pkexec ran.
+std::string elevatedFileFault();
+
 // Whether path is one the client makes: kLinuxSocketPrefix and lowercase hex.
 bool isClientSocketPath(const std::string& path);
 

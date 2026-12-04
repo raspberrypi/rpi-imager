@@ -65,6 +65,11 @@ Uses `LinuxEmbeddedBackend` in-process; no helper process.
 - **Not system disks.** It refuses to open, unmount or eject a disk with a
   partition mounted at `/`, `/boot`, `/usr`, `/var`, `/home` and the like,
   used as swap, or held by LVM, LUKS or RAID.
+- **Not a file others could replace.** pkexec runs the helper, or the
+  AppImage, by path. The client before asking, and the helper once root,
+  refuse if that file or any folder above it belongs to another user or is
+  writable by others. A sticky folder such as `/tmp` is accepted, as is a
+  group that is the user's alone. POSIX ACLs are not examined.
 - **Polkit authorises each launch** (`auth_admin`, not `auth_admin_keep`).
 
 ## Diagnostics
