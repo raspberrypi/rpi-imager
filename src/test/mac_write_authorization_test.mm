@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "write_authorization.h"
+#include "privileged_io/backends/macos_disk_label.h"
 
 using namespace rpi_imager::writer;
 using Clock = WriteGrants::Clock;
@@ -71,4 +72,22 @@ TEST_CASE("A finished write gives its grant back", "[privileged][macos][security
     // Not even an open session revives it.
     CHECK_FALSE(grants.live(&a, "disk4", t0, true));
     CHECK(grants.live(&a, "disk5", t0, false));
+}
+
+TEST_CASE("The prompt names the disk as its owner knows it", "[privileged][macos][security]")
+{
+    using rpi_imager::privileged::backends::diskLabel;
+    CHECK(diskLabel("Kingston", "DataTraveler 3.0", "62 GB", "disk4")
+          == "\"Kingston DataTraveler 3.0\" (62 GB, disk4)");
+    CHECK(diskLabel("", "SD Card Reader", "32 GB", "disk5") == "\"SD Card Reader\" (32 GB, disk5)");
+    CHECK(diskLabel("Apple  ", "  Disk Image ", "", "disk12") == "\"Apple Disk Image\" (disk12)");
+    CHECK(diskLabel("", "", "16 GB", "disk7") == "disk7 (16 GB)");
+    CHECK(diskLabel("", "", "", "disk7") == "disk7");
+
+    // What a device says about itself cannot reword the prompt.
+    const std::string forged =
+        diskLabel("Safe\" (1 GB, disk9)\n", "to erase your backup \x01\xff", "62 GB", "disk4");
+    CHECK(forged == "\"Safe (1 GB, disk9) to erase your backup\" (62 GB, disk4)");
+    const std::string longName = diskLabel(std::string(300, 'A'), "", "1 GB", "disk4");
+    CHECK(longName == "\"" + std::string(48, 'A') + "\" (1 GB, disk4)");
 }

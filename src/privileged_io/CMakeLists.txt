@@ -253,6 +253,7 @@ if(APPLE)
     # both are platform-native, not Qt - this does not violate §8a.
     target_link_libraries(privileged_io PUBLIC
         "-framework Foundation"
+        "-framework DiskArbitration"
         "-framework LocalAuthentication"
         "-framework ServiceManagement"
     )

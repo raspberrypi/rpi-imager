@@ -4,7 +4,9 @@
 #include "macos_xpc.h"
 
 #import <Foundation/Foundation.h>
+#import <DiskArbitration/DiskArbitration.h>
 #import <LocalAuthentication/LocalAuthentication.h>
+#include "macos_disk_label.h"
 #import <ServiceManagement/ServiceManagement.h>
 #import "../../writer/server/mac/RpiImagerWriterProtocol.h"
 
@@ -661,10 +663,42 @@ bool helperAnswers(NSXPCConnection* conn, Call call) {
     return answered;
 }
 
-// "/dev/rdisk4" as the user knows it: "disk4".
+// The whole disk behind "/dev/rdisk4s1": "disk4".
 std::string diskName(const std::string& device_path) {
     std::string name = device_path.substr(device_path.find_last_of('/') + 1);
-    return name.rfind("rdisk", 0) == 0 ? name.substr(1) : name;
+    if (name.rfind("rdisk", 0) == 0) name = name.substr(1);
+    std::size_t end = name.rfind("disk", 0) == 0 ? 4 : name.size();
+    while (end < name.size() && name[end] >= '0' && name[end] <= '9') ++end;
+    return name.substr(0, end);
+}
+
+// So the prompt says which drive is about to be erased.
+std::string describeDisk(const std::string& device_path) {
+    const std::string bsd = diskName(device_path);
+    std::string vendor, model, size;
+    if (DASessionRef session = DASessionCreate(kCFAllocatorDefault)) {
+        if (DADiskRef disk = DADiskCreateFromBSDName(kCFAllocatorDefault, session, bsd.c_str())) {
+            if (NSDictionary* d = CFBridgingRelease(DADiskCopyDescription(disk))) {
+                NSString* v = d[(__bridge NSString*)kDADiskDescriptionDeviceVendorKey];
+                NSString* m = d[(__bridge NSString*)kDADiskDescriptionDeviceModelKey];
+                NSNumber* bytes = d[(__bridge NSString*)kDADiskDescriptionMediaSizeKey];
+                auto utf8 = [](NSString* text) {
+                    const char* c = [text isKindOfClass:[NSString class]] ? text.UTF8String : nullptr;
+                    return std::string(c ? c : "");
+                };
+                vendor = utf8(v);
+                model = utf8(m);
+                if ([bytes isKindOfClass:[NSNumber class]]) {
+                    NSByteCountFormatter* f = [[NSByteCountFormatter alloc] init];
+                    f.countStyle = NSByteCountFormatterCountStyleFile;
+                    size = utf8([f stringFromByteCount:bytes.longLongValue]);
+                }
+            }
+            CFRelease(disk);
+        }
+        CFRelease(session);
+    }
+    return diskLabel(vendor, model, size, bsd);
 }
 
 // Asks the user, by Touch ID, Apple Watch or password, to let this write go
@@ -692,8 +726,8 @@ Result<void> authorizeDevice(MacOSXpcBackend::State&, NSXPCConnection* conn,
         };
         auto asked = std::make_shared<Asked>();
         LAContext* context = [[LAContext alloc] init];
-        NSString* reason = [NSString stringWithFormat:@"erase and write %s",
-                                                      diskName(device_path).c_str()];
+        NSString* reason = [NSString stringWithFormat:@"erase and write %@",
+            [NSString stringWithUTF8String:describeDisk(device_path).c_str()]];
         [context evaluatePolicy:LAPolicyDeviceOwnerAuthentication
                 localizedReason:reason
                           reply:^(BOOL ok, NSError* _Nullable error) {

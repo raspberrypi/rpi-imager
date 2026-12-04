@@ -391,6 +391,7 @@ if(APPLE)
 
     add_executable(mac_write_authorization_test mac_write_authorization_test.mm)
     target_include_directories(mac_write_authorization_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
         ${CMAKE_CURRENT_SOURCE_DIR}/../writer/server/mac)
     target_link_libraries(mac_write_authorization_test PRIVATE Catch2::Catch2WithMain
         "-framework Foundation")
