@@ -7,12 +7,20 @@
 
 #include "proto/imager.pb.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
 namespace rpi_imager::privileged::wire {
 
 namespace proto_ns = rpi_imager::privileged::proto;
+
+// Linux helper launch. The socket is this prefix and kLinuxSocketSuffixHex
+// hex digits. The helper gets a one-time token of kSessionTokenHex hex digits
+// on stdin and serves only a client that sends it first.
+inline constexpr char kLinuxSocketPrefix[] = "/tmp/rpi-imager-writer-";
+inline constexpr std::size_t kLinuxSocketSuffixHex = 32;
+inline constexpr std::size_t kSessionTokenHex = 64;
 
 inline proto_ns::ErrorInfo makeOk() {
     return proto_ns::ErrorInfo();

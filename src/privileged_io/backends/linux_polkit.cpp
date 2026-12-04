@@ -18,9 +18,8 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <mutex>
-#include <random>
 #include <spawn.h>
-#include <sstream>
+#include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -83,11 +82,32 @@ std::string resolveHelperPath(const std::string& configured) {
     return beside;
 }
 
+// Lowercase hex of bytes from the kernel's CSPRNG, or empty if it fails.
+std::string randomHex(std::size_t digits) {
+    std::string raw(digits / 2, '\0');
+    std::size_t got = 0;
+    while (got < raw.size()) {
+        const ssize_t n = ::getrandom(raw.data() + got, raw.size() - got, 0);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            return {};
+        }
+        got += static_cast<std::size_t>(n);
+    }
+    static const char kHex[] = "0123456789abcdef";
+    std::string out;
+    for (const unsigned char c : raw) {
+        out += kHex[c >> 4];
+        out += kHex[c & 0xf];
+    }
+    return out;
+}
+
 std::string makeSocketPath() {
-    std::random_device rd;
-    std::ostringstream ss;
-    ss << "/tmp/rpi-imager-writer-" << std::hex << rd() << rd();
-    return ss.str();
+    const std::string suffix = randomHex(wire::kLinuxSocketSuffixHex);
+    return suffix.empty() ? std::string() : wire::kLinuxSocketPrefix + suffix;
 }
 
 void reapHelperChild(pid_t& pid) {
@@ -229,12 +249,34 @@ bool ensureConnectedImpl(LinuxPolkitBackend::State* st, proto_ns::ErrorInfo& err
     }
 
     st->socket_path = makeSocketPath();
-    ::unlink(st->socket_path.c_str());
+    const std::string token = randomHex(wire::kSessionTokenHex);
+    if (st->socket_path.empty() || token.empty()) {
+        err = makeError(proto_ns::ERROR_HELPER_NOT_INSTALLED, "getrandom failed", errno);
+        return false;
+    }
+
+    // The token reaches the helper on stdin, which no other process can read,
+    // and is written before the spawn so a pkexec that exits at once cannot
+    // raise SIGPIPE here.
+    int token_pipe[2] = {-1, -1};
+    const std::string token_line = token + "\n";
+    if (::pipe2(token_pipe, O_CLOEXEC) != 0
+        || ::write(token_pipe[1], token_line.data(), token_line.size())
+               != static_cast<ssize_t>(token_line.size())) {
+        const int e = errno;
+        ::close(token_pipe[0]);
+        ::close(token_pipe[1]);
+        err = makeError(proto_ns::ERROR_HELPER_NOT_INSTALLED, "token pipe failed", e);
+        return false;
+    }
+    ::close(token_pipe[1]);
 
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attrs;
     if (posix_spawn_file_actions_init(&actions) != 0 ||
-        posix_spawnattr_init(&attrs) != 0) {
+        posix_spawnattr_init(&attrs) != 0 ||
+        posix_spawn_file_actions_adddup2(&actions, token_pipe[0], STDIN_FILENO) != 0) {
+        ::close(token_pipe[0]);
         err = makeError(proto_ns::ERROR_HELPER_NOT_INSTALLED,
                         "posix_spawn init failed", errno);
         return false;
@@ -254,6 +296,7 @@ bool ensureConnectedImpl(LinuxPolkitBackend::State* st, proto_ns::ErrorInfo& err
                                        const_cast<char* const*>(argv), environ);
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attrs);
+    ::close(token_pipe[0]);
     if (spawn_rc != 0) {
         err = makeError(proto_ns::ERROR_HELPER_NOT_INSTALLED,
                         "posix_spawn(pkexec) failed", spawn_rc);
@@ -304,6 +347,28 @@ bool ensureConnectedImpl(LinuxPolkitBackend::State* st, proto_ns::ErrorInfo& err
         err = makeError(proto_ns::ERROR_HELPER_NOT_INSTALLED,
                         "timed out connecting to privileged helper socket");
         return false;
+    }
+
+    // Anyone can bind the path first, having read it from pkexec's argv.
+    struct ucred peer {};
+    socklen_t peer_len = sizeof(peer);
+    if (::getsockopt(sock, SOL_SOCKET, SO_PEERCRED, &peer, &peer_len) != 0 || peer.uid != 0) {
+        ::close(sock);
+        reapHelperChild(st->helper_pid);
+        err = makeError(proto_ns::ERROR_HELPER_NOT_INSTALLED, "helper socket is not root's", 0);
+        return false;
+    }
+
+    for (std::size_t sent = 0; sent < token.size();) {
+        const ssize_t n = ::send(sock, token.data() + sent, token.size() - sent, MSG_NOSIGNAL);
+        if (n <= 0) {
+            ::close(sock);
+            reapHelperChild(st->helper_pid);
+            err = makeError(proto_ns::ERROR_HELPER_NOT_INSTALLED,
+                            "could not send the session token", errno);
+            return false;
+        }
+        sent += static_cast<std::size_t>(n);
     }
 
     st->sock = sock;

@@ -91,10 +91,7 @@ std::string readHelperAuditLogTail(std::size_t max_bytes) {
     ss << f.rdbuf();
     return ss.str();
 #elif defined(__linux__)
-    const char* runtime = std::getenv("XDG_RUNTIME_DIR");
-    std::string path = runtime && runtime[0]
-                           ? std::string(runtime) + "/rpi-imager/helper.log"
-                           : "/tmp/rpi-imager-helper.log";
+    const std::string path = "/run/rpi-imager/helper.log";
     std::ifstream f(path, std::ios::in | std::ios::binary);
     if (!f) return {};
     f.seekg(0, std::ios::end);

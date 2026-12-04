@@ -1,6 +1,6 @@
-# Linux AppImage signing and privileged-helper peer auth
+# Linux AppImage signing
 
-Shipping AppImage builds use an embedded GPG signature (AppImage Type 2 `.sha256_sig` ELF section). The privileged helper verifies that signature on the client's `$APPIMAGE` path before accepting a wire connection. This mirrors the Windows Authenticode thumbprint pin and macOS Team ID checks.
+Shipping AppImage builds use an embedded GPG signature (AppImage Type 2 `.sha256_sig` ELF section). `--verify-appimage-signature` checks it. The helper does not: it authenticates its client with a session token, described in [linux-privileged-helper-dev.md](linux-privileged-helper-dev.md).
 
 No sidecar files are required: trust is carried inside the AppImage itself.
 
@@ -19,11 +19,11 @@ CMake cache variables (manual builds):
 | Variable | Purpose |
 |----------|---------|
 | `RPI_IMAGER_DISABLE_LINUX_HELPER` | Omit helper code and `rpi-imager-writer` (default: helper **built**) |
-| `RPI_IMAGER_TRUSTED_APPIMAGE_KEY_FINGERPRINTS` | GPG key fingerprints accepted by peer auth |
+| `RPI_IMAGER_TRUSTED_APPIMAGE_KEY_FINGERPRINTS` | GPG key fingerprints `--verify-appimage-signature` accepts |
 
 Fingerprints are compiled into `rpi_imager_identity.h` as `identity::kTrustedAppImageKeyFingerprints[]`.
 
-When the fingerprint list is **empty** (typical local dev builds), the helper allows **unsigned** AppImages after logging a warning. Release builds should always pin at least one fingerprint.
+When the fingerprint list is **empty** (typical local dev builds), an unsigned AppImage verifies. Release builds should always pin at least one fingerprint.
 
 ## Signing an AppImage
 
@@ -63,15 +63,12 @@ AppImage self-elevation installs a per-path polkit action via `--install-elevati
 
 Packaged `.deb` installs ship `debian/com.raspberrypi.rpi-imager.writer.policy` for `/usr/bin/rpi-imager-writer`.
 
-## Peer auth summary
+## Client authentication
 
-On each new client connection the helper:
-
-1. Reads `APPIMAGE` from `/proc/<client-pid>/environ`.
-2. If set: verifies the embedded GPG signature on that path and checks the signer fingerprint against the pinned list.
-3. If the helper also runs from an AppImage, its `$APPIMAGE` must match the client's.
-4. If `APPIMAGE` is unset and release keys are pinned: **reject** (native dev fallback is disabled).
-5. If `APPIMAGE` is unset and no keys are pinned: allow co-installed `rpi-imager` / `rpi-imager-cli` beside the helper (dev only).
+The helper does not inspect its client. An earlier design read `APPIMAGE`
+from the client's environment and verified that file; the client chooses its
+own environment, so that proved nothing. The client now passes a one-time
+token on the helper's stdin and presents it on the socket.
 
 Run the signed AppImage (helper path is default when built):
 

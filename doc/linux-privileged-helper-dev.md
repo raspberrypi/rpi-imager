@@ -54,6 +54,19 @@ sudo ./build/rpi-imager
 
 Uses `LinuxEmbeddedBackend` in-process; no helper process.
 
+## What the helper trusts
+
+- **The session token.** The client passes a one-time token on the helper's
+  stdin and must send it first on the socket. A process that did not start
+  pkexec cannot connect, whatever its environment says. So the helper cannot
+  be started by hand, as `rpi-imager-writer --socket …`.
+- **Its socket path.** It must be `/tmp/rpi-imager-writer-` followed by 32
+  lowercase hex digits.
+- **Not system disks.** It refuses to open, unmount or eject a disk with a
+  partition mounted at `/`, `/boot`, `/usr`, `/var`, `/home` and the like,
+  used as swap, or held by LVM, LUKS or RAID.
+- **Polkit authorises each launch** (`auth_admin`, not `auth_admin_keep`).
+
 ## Diagnostics
 
 ```bash
@@ -73,4 +86,4 @@ Verify AppImage embedded signature (helper-enabled build):
 ./build/rpi-imager --benchmark-write /dev/sdX --benchmark-verify
 ```
 
-Helper audit log: `$XDG_RUNTIME_DIR/rpi-imager/helper.log` or `/tmp/rpi-imager-helper.log`.
+Helper audit log: `/run/rpi-imager/helper.log`, written by root and readable by all.

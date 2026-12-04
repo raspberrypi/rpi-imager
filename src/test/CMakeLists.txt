@@ -731,6 +731,18 @@ if(TARGET rpi_imager_writer_linux)
     target_link_libraries(linux_helper_wire_test PRIVATE Catch2::Catch2WithMain rpi_imager_writer_linux)
     target_compile_features(linux_helper_wire_test PRIVATE cxx_std_20)
     rpi_discover_tests(linux_helper_wire_test)
+
+    # What the helper refuses: tokenless clients, foreign paths, system disks.
+    add_executable(linux_helper_security_test linux_helper_security_test.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../file_operations.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../linux/file_operations_linux.cpp)
+    target_include_directories(linux_helper_security_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
+        ${CMAKE_CURRENT_SOURCE_DIR}/../privileged_io
+        ${CMAKE_CURRENT_SOURCE_DIR}/../writer/server)
+    target_link_libraries(linux_helper_security_test PRIVATE Catch2::Catch2WithMain rpi_imager_writer_linux)
+    target_compile_features(linux_helper_security_test PRIVATE cxx_std_20)
+    rpi_discover_tests(linux_helper_security_test)
 endif()
 
 # ============================================================================

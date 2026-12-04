@@ -45,8 +45,6 @@ if(NOT APPLE)
             server/linux/drivelist_linux_helper.cpp
             server/linux/helper_log.h
             server/linux/helper_log.cpp
-            server/linux/peer_auth_linux.h
-            server/linux/peer_auth_linux.cpp
             server/linux/usb_device_access.h
             server/linux/usb_device_access.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/../linux/helper_maintenance.cpp

@@ -2,7 +2,6 @@
 // Copyright (C) 2026 Raspberry Pi Ltd
 
 #include "service_impl.h"
-#include "peer_auth_linux.h"
 #include "helper_log.h"
 #include "drivelist_linux_helper.h"
 #include "usb_device_access.h"
@@ -41,6 +40,7 @@
 #include <limits>
 #include <cstring>
 #include <memory>
+#include <poll.h>
 #include <string>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -289,6 +289,9 @@ proto::ErrorInfo Helper::handleOpenSession(const std::string& payload, std::stri
     if (path.empty()) {
         return fail(proto::ERROR_DEVICE_PERMISSION,
                     "not a block device: " + req.device_path());
+    }
+    if (const std::string why = linux_maint::systemDiskReason(path); !why.empty()) {
+        return fail(proto::ERROR_DEVICE_PERMISSION, "refusing system disk " + path + ": " + why);
     }
 
     // Built in place: the atomics make Session immovable.
@@ -642,14 +645,33 @@ proto::ErrorInfo Helper::handleListDrives(std::string& out) {
     return ok();
 }
 
+// The block device a maintenance request may act on, or an error. Mounts are
+// matched by name prefix, so anything else could reach any mount.
+proto::ErrorInfo maintenanceTarget(const std::string& requested, const char* op,
+                                   std::string& path) {
+    path = resolvedBlockDevice(requested);
+    if (path.empty()) {
+        return fail(proto::ERROR_DEVICE_NOT_FOUND, std::string(op) + ": not a block device");
+    }
+    if (const std::string why = linux_maint::systemDiskReason(path); !why.empty()) {
+        return fail(proto::ERROR_DEVICE_PERMISSION,
+                    std::string(op) + ": refusing system disk " + path + ": " + why);
+    }
+    return ok();
+}
+
 proto::ErrorInfo Helper::handleUnmount(const std::string& payload) {
     proto::PathRequest req;
     if (!req.ParseFromString(payload)) {
         return fail(proto::ERROR_UNKNOWN, "bad PathRequest");
     }
-    const auto r = linux_maint::unmountDisk(req.device_path());
+    std::string path;
+    if (proto::ErrorInfo e = maintenanceTarget(req.device_path(), "unmount", path); e.code()) {
+        return e;
+    }
+    const auto r = linux_maint::unmountDisk(path);
     if (r == linux_maint::Result::Success) {
-        helperLog("unmount ok path=" + req.device_path());
+        helperLog("unmount ok path=" + path);
         return ok();
     }
     proto::ErrorInfo err = mapMaintenanceError(r, "unmount");
@@ -662,7 +684,11 @@ proto::ErrorInfo Helper::handleEject(const std::string& payload) {
     if (!req.ParseFromString(payload)) {
         return fail(proto::ERROR_UNKNOWN, "bad PathRequest");
     }
-    const auto r = linux_maint::ejectDisk(req.device_path());
+    std::string path;
+    if (proto::ErrorInfo e = maintenanceTarget(req.device_path(), "eject", path); e.code()) {
+        return e;
+    }
+    const auto r = linux_maint::ejectDisk(path);
     if (r == linux_maint::Result::Success) {
         return ok();
     }
@@ -796,19 +822,35 @@ std::string socketPathFromArgs(int argc, char** argv) {
     return {};
 }
 
-pid_t peerPid(int client_fd) {
-    struct ucred cred {};
-    socklen_t len = sizeof(cred);
-    if (::getsockopt(client_fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0) {
-        return -1;
+// Reads exactly len bytes, or fails once deadline passes.
+bool readExactly(int fd, char* buf, std::size_t len,
+                 std::chrono::steady_clock::time_point deadline) {
+    std::size_t got = 0;
+    while (got < len) {
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now()).count();
+        struct pollfd pfd {fd, POLLIN, 0};
+        if (left <= 0 || ::poll(&pfd, 1, static_cast<int>(left)) <= 0) {
+            return false;
+        }
+        const ssize_t n = ::read(fd, buf + got, len - got);
+        if (n <= 0) {
+            return false;
+        }
+        got += static_cast<std::size_t>(n);
     }
-    return cred.pid;
+    return true;
 }
 
-void serviceLoop(int client_fd) {
-    const pid_t client_pid = peerPid(client_fd);
-    if (!verifyConnectingClient(client_pid)) {
-        helperLog("rejected unauthenticated client");
+bool isLowerHex(const std::string& s) {
+    return !s.empty() && s.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
+void serviceLoop(int client_fd, const std::string& token) {
+    // The token is the whole authentication: only the process that started
+    // pkexec has it. Nothing the client says about itself is trusted.
+    if (!clientPresentsToken(client_fd, token, 10000)) {
+        helperLog("rejected client without the session token");
         return;
     }
     helperLog("client authenticated");
@@ -817,6 +859,38 @@ void serviceLoop(int client_fd) {
 }
 
 } // namespace
+
+bool isClientSocketPath(const std::string& path) {
+    const std::string prefix = wire::kLinuxSocketPrefix;
+    return path.size() == prefix.size() + wire::kLinuxSocketSuffixHex
+           && path.compare(0, prefix.size(), prefix) == 0
+           && isLowerHex(path.substr(prefix.size()));
+}
+
+std::string readSessionToken(int fd, int timeout_ms) {
+    std::string token(wire::kSessionTokenHex, '\0');
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    if (!readExactly(fd, token.data(), token.size(), deadline) || !isLowerHex(token)) {
+        return {};
+    }
+    return token;
+}
+
+bool clientPresentsToken(int fd, const std::string& token, int timeout_ms) {
+    if (token.size() != wire::kSessionTokenHex) {
+        return false;
+    }
+    std::string sent(token.size(), '\0');
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    if (!readExactly(fd, sent.data(), sent.size(), deadline)) {
+        return false;
+    }
+    unsigned char diff = 0;
+    for (std::size_t i = 0; i < token.size(); ++i) {
+        diff |= static_cast<unsigned char>(sent[i] ^ token[i]);
+    }
+    return diff == 0;
+}
 
 void ServeClientLinux(int client_fd) {
     wire::LinuxSocketStream stream(client_fd);
@@ -876,12 +950,18 @@ void ServeClientLinux(int client_fd) {
 }
 
 int RpiImagerWriterServiceMainLinux(int argc, char** argv) {
+    // Root acts on this path, so only the client's own pattern is accepted:
+    // a direct child of sticky /tmp, which nobody else can swap for a link.
     const std::string socket_path = socketPathFromArgs(argc, argv);
-    if (socket_path.empty()) {
+    if (!isClientSocketPath(socket_path)) {
+        std::fprintf(stderr, "rpi-imager-writer: refusing socket path\n");
         return 2;
     }
-
-    ::unlink(socket_path.c_str());
+    const std::string token = readSessionToken(STDIN_FILENO, 10000);
+    if (token.empty()) {
+        std::fprintf(stderr, "rpi-imager-writer: no session token on stdin\n");
+        return 2;
+    }
 
     const int listen_fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
     if (listen_fd < 0) {
@@ -896,20 +976,25 @@ int RpiImagerWriterServiceMainLinux(int argc, char** argv) {
     }
     std::strncpy(addr.sun_path, socket_path.c_str(), sizeof(addr.sun_path) - 1);
 
-    if (::bind(listen_fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0) {
+    // Created 0600, and bind fails if anything is already there.
+    const mode_t old_mask = ::umask(0177);
+    const int bound = ::bind(listen_fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr));
+    ::umask(old_mask);
+    if (bound != 0) {
         ::close(listen_fd);
         return 1;
     }
     // pkexec runs us as root, so the socket is root's and the client cannot
     // connect. Hand it to the user who ran pkexec, and to nobody else.
     if (const char* uid = ::getenv("PKEXEC_UID")) {
-        if (::chown(socket_path.c_str(), static_cast<uid_t>(std::strtoul(uid, nullptr, 10)),
-                    static_cast<gid_t>(-1)) != 0) {
+        if (::lchown(socket_path.c_str(), static_cast<uid_t>(std::strtoul(uid, nullptr, 10)),
+                     static_cast<gid_t>(-1)) != 0) {
             ::close(listen_fd);
+            ::unlink(socket_path.c_str());
             return 1;
         }
     }
-    if (::chmod(socket_path.c_str(), 0600) != 0 || ::listen(listen_fd, 1) != 0) {
+    if (::listen(listen_fd, 1) != 0) {
         ::close(listen_fd);
         return 1;
     }
@@ -920,7 +1005,7 @@ int RpiImagerWriterServiceMainLinux(int argc, char** argv) {
         return 1;
     }
 
-    serviceLoop(client_fd);
+    serviceLoop(client_fd, token);
     ::close(client_fd);
     ::unlink(socket_path.c_str());
     return 0;
