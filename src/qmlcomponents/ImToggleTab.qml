@@ -14,6 +14,12 @@ Button {
 
     // Externally drive which tab is "on"
     property bool active: false
+
+    // Controls reports its own checked state to screen readers, not the
+    // attached one. A click must not flip it: the step decides.
+    checkable: true
+    checked: active
+    onToggled: checked = Qt.binding(function() { return control.active })
     
     // Allow instances to provide a custom accessibility description
     property string accessibleDescription: ""
@@ -21,6 +27,10 @@ Button {
     font.family: Style.fontFamily
     font.pointSize: Style.fontSizeSm
     font.capitalization: Font.AllUppercase
+    // Material's 24 makes three tabs wider than the default window. Material
+    // sets each side, so horizontalPadding alone loses.
+    leftPadding: Style.spacingSmall
+    rightPadding: Style.spacingSmall
 
     // Fill says which tab is selected and nothing else. Focus used to tint
     // it too, so a focused selection and a focused alternative each looked
@@ -57,33 +67,19 @@ Button {
               : Qt.rgba(0, 0, 0, 0.3)
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
+        elide: Text.ElideRight
     }
 
     activeFocusOnTab: true
     focusPolicy: Qt.TabFocus
     
-    // Accessibility properties
-    Accessible.role: Accessible.Button
-    Accessible.name: {
-        // Combine text with description in name since VoiceOver reads name more reliably
-        var name = text
-        var desc = accessibleDescription
-        if (!enabled && desc !== "") {
-            return name + ", " + desc + " (disabled)"
-        } else if (!enabled) {
-            return name + " (disabled)"
-        } else if (active && desc !== "") {
-            return name + ", " + desc + " (currently selected)"
-        } else if (active) {
-            return name + " (currently selected)"
-        } else if (desc !== "") {
-            return name + ", " + desc
-        } else {
-            return name
-        }
-    }
+    // A radio button, so readers announce selection and "2 of 3" themselves.
+    // The description stays in the name: VoiceOver reads names more reliably.
+    Accessible.role: Accessible.RadioButton
+    Accessible.name: accessibleDescription !== "" ? text + ", " + accessibleDescription : text
     Accessible.description: ""
     Accessible.onPressAction: if (control.enabled) control.clicked()
+    Accessible.onToggleAction: if (control.enabled) control.clicked()
     
     Keys.onEnterPressed: clicked()
     Keys.onReturnPressed: clicked()

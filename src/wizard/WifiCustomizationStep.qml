@@ -16,11 +16,11 @@ import RpiImager
 WizardStepBase {
     id: root
     
-    // "open" | "secure"
+    // "secure" (WPA2/WPA3) | "wpa3" (WPA3 only) | "open"
     property string wifiMode: "secure"
     property string originalSavedSSID: ""
     property bool hadSavedPassword: false
-    property bool showPw: wifiMode === "secure"
+    property bool showPw: wifiMode !== "open"
 
     function ssidUnchanged(ssid, prev) { return (ssid || "") === (prev || "") }
     
@@ -34,10 +34,43 @@ WizardStepBase {
 
     // Track whether we've already auto-detected SSID/PSK to avoid re-prompting
     property bool ssidAutoDetected: false
+    property string detectedWifiMode: ""
+    property string detectedSsid: ""
+
+    // Else rows shown later are skipped by Tab.
+    onShowPwChanged: root.requestFocusRebuild()
+
+    function applyDetectedSecurity(ssid) {
+        var mode = ImageWriterSingleton.getWifiModeForSSID(ssid)
+        console.log("WifiCustomizationStep: detected security:", mode)
+        if (mode === "secure" || mode === "wpa3" || mode === "open") {
+            root.detectedWifiMode = mode
+            root.detectedSsid = ssid
+            root.wifiMode = mode
+            if (mode === "wpa3")
+                ImageWriterSingleton.announceToScreenReader(
+                    qsTr("%1 accepts only WPA3, so WPA3 only is selected. Use the latest Raspberry Pi OS, or another OS that supports WPA3.").arg(ssid))
+            else if (mode === "open")
+                ImageWriterSingleton.announceToScreenReader(
+                    qsTr("%1 has no password, so Open is selected.").arg(ssid))
+        }
+    }
+
+    // Said on leaving a filled password box; an empty confirm is no mismatch yet.
+    function announcePasswordError(leavingConfirm) {
+        var left = leavingConfirm ? fieldWifiPasswordConfirm : fieldWifiPassword
+        var err = passwordErrorMessage()
+        if (err === " " || left.text.length === 0)
+            return
+        if (!leavingConfirm && fieldWifiPasswordConfirm.text.length === 0
+                && err === qsTr("Passwords don't match"))
+            return
+        ImageWriterSingleton.announceToScreenReader(err)
+    }
 
     Component.onCompleted: {
         root.registerFocusGroup("wifi_modes", function() {
-            return [tabSecure, tabOpen]
+            return [tabSecure, tabWpa3, tabOpen]
         }, 0)
         // Labels are automatically skipped when screen reader is not active (via activeFocusOnTab)
         root.registerFocusGroup("wifi_fields", function(){
@@ -84,11 +117,19 @@ WizardStepBase {
         // semantics and keychain auto-prefill).
         hadSavedPassword = !!settings.wifiPassword
 
+        // wifiMode: prefer saved value; otherwise infer from whether a password is present
+        wifiMode = (settings.wifiMode === "secure" || settings.wifiMode === "wpa3"
+                    || settings.wifiMode === "open")
+            ? settings.wifiMode
+            : "secure"
+        if (ssidAutoDetected)
+            applyDetectedSecurity(fieldWifiSSID.value)
+
         // if no saved passphrase, try to prefill a PSK from system
         // IMPORTANT: Only attempt PSK retrieval if we have an SSID (either saved or detected)
         // Pass the SSID to getPSKForSSID() to avoid race condition where SSID detection
         // might fail during the keychain permission dialog on macOS
-        if (!hadSavedPassword && fieldWifiSSID.value.length > 0) {
+        if (!hadSavedPassword && fieldWifiSSID.value.length > 0 && wifiMode !== "open") {
             // Auto-populate WiFi password from system keychain when available
             // Only when no passphrase is already saved
             var psk = ImageWriterSingleton.getPSKForSSID(fieldWifiSSID.value)
@@ -97,11 +138,6 @@ WizardStepBase {
                 fieldWifiPasswordConfirm.text = psk
             }
         }
-
-        // wifiMode: prefer saved value; otherwise infer from whether a password is present
-        wifiMode = (settings.wifiMode === "secure" || settings.wifiMode === "open")
-            ? settings.wifiMode
-            : "secure"
 
         updatePasswordFieldUI()
         // UpdatePasswordFieldUI already takes care of this
@@ -122,9 +158,12 @@ WizardStepBase {
                 if (detectedSsid && detectedSsid.length > 0) {
                     fieldWifiSSID.text = detectedSsid
                     root.ssidAutoDetected = true
+                    root.applyDetectedSecurity(detectedSsid)
+                    root.updatePasswordFieldUI()
                     
                     // Also try to auto-populate the password if we don't have one saved
-                    if (!root.hadSavedPassword && (!fieldWifiPassword.text || fieldWifiPassword.text.length === 0)) {
+                    if (!root.hadSavedPassword && root.wifiMode !== "open"
+                            && (!fieldWifiPassword.text || fieldWifiPassword.text.length === 0)) {
                         var psk = ImageWriterSingleton.getPSKForSSID(detectedSsid)
                         if (psk && psk.length > 0) {
                             fieldWifiPassword.text = psk
@@ -149,7 +188,7 @@ WizardStepBase {
             return
         }
 
-        // secure
+        // secure or wpa3
         fieldWifiPassword.enabled = true
         var canKeep = hadSavedPassword && ssidUnchanged(ssid, prevSSID)
         fieldWifiPassword.placeholderText = canKeep
@@ -169,8 +208,12 @@ WizardStepBase {
         // Open mode: no errors
         if (wifiMode === "open") return " ";
 
-        // If we can keep the saved passphrase and user left blank => OK
-        if (canKeep && pwd.length === 0) return " ";
+        // SAE has no raw-key form, so a saved 64-hex key cannot be kept.
+        if (canKeep && pwd.length === 0) {
+            if (wifiMode === "wpa3" && isHex64(wizardContainer.customizationSettings.wifiPassword || ""))
+                return qsTr("WPA3 needs the network password, not a 64-character key");
+            return " ";
+        }
 
         // New/changed password is required from here
         // Empty -> prompt explicitly
@@ -178,9 +221,13 @@ WizardStepBase {
 
         // Detailed validity (mirrors isValidWifiPassword)
         // 64 hex is allowed => if it's 64 chars but not hex, say invalid chars
+        if (wifiMode === "wpa3" && isHex64(pwd))
+            return qsTr("WPA3 needs the network password, not a 64-character key");
         if (!isHex64(pwd)) {
             if (pwd.length < 8) return qsTr("Password is too short (min 8 characters)");
-            if (pwd.length > 63) return qsTr("Password is too long (max 63 characters)");
+            if (pwd.length > maxPassphraseLength())
+                return wifiMode === "wpa3" ? qsTr("Password is too long (max 128 characters)")
+                                           : qsTr("Password is too long (max 63 characters)");
             if (!isAsciiPrintable(pwd)) return qsTr("Password contains unsupported characters");
         }
 
@@ -248,15 +295,21 @@ WizardStepBase {
             spacing: Style.stepContentSpacing
 
             WizardSectionContainer {
+                // Natural-width tabs would set the row's minimum and widen every row
+                // past the viewport. Rounded up: layouts floor, eliding by a fraction.
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: Style.spacingSmall
 
                     ImToggleTab {
                         id: tabSecure
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: Math.ceil(implicitWidth)
+                        Layout.maximumWidth: Math.ceil(implicitWidth)
+                        Layout.minimumWidth: Style.scaled(48)
                         objectName: "wifiSecureTab"
-                        text: qsTr("Secure network")
-                        accessibleDescription: qsTr("Configure Wi-Fi for a password-protected network with WPA2/WPA3 encryption")
+                        text: qsTr("WPA2/WPA3")
+                        accessibleDescription: qsTr("Password-protected network. Choose this for most home and office networks.")
                         active: root.wifiMode === "secure"
                         onClicked: { root.wifiMode = "secure"; updatePasswordFieldUI() }
 
@@ -266,10 +319,33 @@ WizardStepBase {
                     }
 
                     ImToggleTab {
+                        id: tabWpa3
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: Math.ceil(implicitWidth)
+                        Layout.maximumWidth: Math.ceil(implicitWidth)
+                        Layout.minimumWidth: Style.scaled(48)
+                        objectName: "wifiWpa3Tab"
+                        text: qsTr("WPA3 only")
+                        accessibleDescription: wpa3Note.visible
+                            ? wpa3Note.text
+                            : qsTr("Only for a router set to accept the newest WPA3 security alone. If unsure, choose the first option.")
+                        active: root.wifiMode === "wpa3"
+                        onClicked: { root.wifiMode = "wpa3"; updatePasswordFieldUI() }
+
+                        onActiveFocusChanged: {
+                            if (activeFocus) wifiScroll.scrollToItem(this);
+                        }
+                    }
+
+                    ImToggleTab {
                         id: tabOpen
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: Math.ceil(implicitWidth)
+                        Layout.maximumWidth: Math.ceil(implicitWidth)
+                        Layout.minimumWidth: Style.scaled(48)
                         objectName: "wifiOpenTab"
-                        text: qsTr("Open network")
-                        accessibleDescription: qsTr("Configure Wi-Fi for an unencrypted network without password protection")
+                        text: qsTr("Open")
+                        accessibleDescription: qsTr("Network with no password, such as some public hotspots.")
                         active: root.wifiMode === "open"
                         onClicked: { root.wifiMode = "open"; updatePasswordFieldUI() }
 
@@ -279,6 +355,21 @@ WizardStepBase {
                     }
 
                     Item { Layout.fillWidth: true }
+                }
+
+                // Not a Tab stop: the WPA3 tab reads it out.
+                Text {
+                    id: wpa3Note
+                    objectName: "wifiWpa3Note"
+                    // Detected only, to save height.
+                    visible: root.wifiMode === "wpa3" && root.detectedWifiMode === "wpa3"
+                             && fieldWifiSSID.value === root.detectedSsid
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    font.pointSize: Style.fontSizeDescription
+                    color: Style.textDescriptionColor
+                    text: qsTr("This network only accepts WPA3. Use the latest Raspberry Pi OS, or another OS that supports WPA3.")
                 }
 
                 // No explicit enable checkbox; intent is inferred from inputs
@@ -311,21 +402,29 @@ WizardStepBase {
                         accessibleDescription: {
                             var canKeep = root.hadSavedPassword && ssidUnchanged(fieldWifiSSID.value, root.originalSavedSSID)
                             return canKeep 
-                                ? qsTr("Enter a new Wi-Fi password, or leave blank to keep the previously saved password. Must be 8-63 characters or a 64-character hexadecimal key.")
-                                : qsTr("Enter your Wi-Fi network password. Must be 8-63 characters or a 64-character hexadecimal key. You will need to re-enter it in the next field to confirm.")
+                                ? (root.wifiMode === "wpa3"
+                                   ? qsTr("Enter a new Wi-Fi password, or leave blank to keep the previously saved password. Must be 8 to 128 characters.")
+                                   : qsTr("Enter a new Wi-Fi password, or leave blank to keep the previously saved password. Must be 8 to 63 characters."))
+                                : (root.wifiMode === "wpa3"
+                                   ? qsTr("Enter your Wi-Fi network password. Must be 8 to 128 characters. You will need to re-enter it in the next field to confirm.")
+                                   : qsTr("Enter your Wi-Fi network password. Must be 8 to 63 characters. You will need to re-enter it in the next field to confirm."))
                         }
                     }
 
                     ImPasswordField {
                         id: fieldWifiPassword
+                        accessibleLabel: lblPassword
                         objectName: "wifiPasswordField"
                         Layout.fillWidth: true
                         font.pointSize: Style.fontSizeInput
                         visible: root.showPw
 
+                        accessibleDescription: pwdHint.text !== " " ? pwdHint.text : ""
                         textField.onActiveFocusChanged: {
                             if (textField.activeFocus)
                                 wifiScroll.scrollToItem(fieldWifiPassword);
+                            else
+                                root.announcePasswordError(false)
                         }
                         textField.onTextChanged: {
                             updatePasswordFieldUI()
@@ -348,6 +447,7 @@ WizardStepBase {
 
                     ImPasswordField {
                         id: fieldWifiPasswordConfirm
+                        accessibleLabel: lblPasswordConfirm
                         objectName: "wifiPasswordConfirmField"
                         Layout.fillWidth: true
                         font.pointSize: Style.fontSizeInput
@@ -356,9 +456,12 @@ WizardStepBase {
                             return canKeep ? qsTr("Re-enter to change password") : qsTr("Re-enter password")
                         }
                         visible: root.showPw
+                        accessibleDescription: pwdHint.text !== " " ? pwdHint.text : ""
                         textField.onActiveFocusChanged: {
                             if (textField.activeFocus)
                                 wifiScroll.scrollToItem(fieldWifiPasswordConfirm);
+                            else
+                                root.announcePasswordError(true)
                         }
                         textField.onTextChanged: {
                             // keep scroll behavior pleasant while typing
@@ -390,7 +493,7 @@ WizardStepBase {
                         id: chkWifiHidden
                         objectName: "wifiHiddenToggle"
                         text: qsTr("Hidden SSID")
-                        Accessible.description: qsTr("Check this if your Wi-Fi network does not broadcast its name and requires manual SSID entry to connect.")
+                        Accessible.description: qsTr("Tick this if your network's name doesn't appear in the list of networks on your phone or computer.")
 
                         onActiveFocusChanged: {
                             if (activeFocus)
@@ -419,6 +522,11 @@ WizardStepBase {
         return /^[0-9A-Fa-f]{64}$/.test(text)
     }
 
+    // WPA2 stops at 63; SAE has none, so 128 is ours, as run_wifi_sim.sh tests.
+    function maxPassphraseLength() {
+        return wifiMode === "wpa3" ? 128 : 63
+    }
+
     function isValidWifiPassword(text) {
         if (!text || text.length === 0) {
             // Allow open networks
@@ -427,8 +535,7 @@ WizardStepBase {
         if (isHex64(text)) {
             return true
         }
-        // 8–63 ASCII printable characters
-        return text.length >= 8 && text.length <= 63 && isAsciiPrintable(text)
+        return text.length >= 8 && text.length <= maxPassphraseLength() && isAsciiPrintable(text)
     }
 
     // Validation: allow proceed when
@@ -440,19 +547,21 @@ WizardStepBase {
 
         if (wifiMode === "open") return true
 
-        // secure / closed mode
+        // secure / wpa3
         var ssidNow = fieldWifiSSID.value
         var canKeep = hadSavedPassword && ssidUnchanged(ssidNow, originalSavedSSID)
         var pwd = fieldWifiPassword.text || ""
 
         // If we *can* keep and user left blank, OK
         if (canKeep && pwd.length === 0) {
-            return true
+            return !(wifiMode === "wpa3"
+                     && isHex64(wizardContainer.customizationSettings.wifiPassword || ""))
         }
 
         // Need a new password -> must be valid and must match confirm (like user customization step)
         if (pwd.length === 0) return false
         if (!root.isValidWifiPassword(pwd)) return false
+        if (wifiMode === "wpa3" && isHex64(pwd)) return false
 
         // Always check that passwords match
         if (pwd !== (fieldWifiPasswordConfirm.text || "")) return false

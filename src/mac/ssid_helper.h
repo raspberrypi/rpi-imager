@@ -14,6 +14,9 @@ extern "C" {
  */
 const char *rpiimager_current_ssid_cstr();
 
+/* rpi_wlan::AkmFlag bits advertised by networks named ssid_utf8; 0 if none seen. */
+unsigned rpiimager_akms_for_ssid(const char *ssid_utf8);
+
 #ifdef __cplusplus
 }
 #endif

@@ -82,6 +82,7 @@ WizardStepBase {
 
                 ImPasswordField {
                     id: fieldOrgApiKey
+                    accessibleLabel: labelOrgKey
                     Layout.fillWidth: true
                     placeholderText: root.hasStoredOrgKey
                         ? qsTr("Saved — type to replace")

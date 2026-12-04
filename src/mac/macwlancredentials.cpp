@@ -220,3 +220,8 @@ WlanCredentials *WlanCredentials::instance()
     return _instance;
 }
 
+
+unsigned MacWlanCredentials::getAkmsForSSID(const QByteArray &ssid)
+{
+    return rpiimager_akms_for_ssid(ssid.constData());
+}

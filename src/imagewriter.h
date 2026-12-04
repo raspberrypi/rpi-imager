@@ -421,6 +421,8 @@ public:
     Q_INVOKABLE QString getSSID();
     Q_INVOKABLE QString getPSK();
     Q_INVOKABLE QString getPSKForSSID(const QString &ssid);
+    // The wizard wifiMode the SSID's access points call for, or "" if unclear.
+    Q_INVOKABLE QString getWifiModeForSSID(const QString &ssid);
 
     Q_INVOKABLE bool getBoolSetting(const QString &key);
     Q_INVOKABLE QString getStringSetting(const QString &key);
