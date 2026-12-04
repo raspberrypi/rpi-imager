@@ -6,6 +6,7 @@
 #import <CoreWLAN/CoreWLAN.h>
 #include <stdlib.h>
 #include "ssid_helper.h"
+#include "../wlan_security.h"
 
 const char *rpiimager_current_ssid_cstr()
 {
@@ -108,3 +109,48 @@ const char *rpiimager_current_ssid_cstr()
 }
 
 
+
+static unsigned akmsOfNetwork(CWNetwork *n)
+{
+    unsigned akms = 0;
+    if ([n supportsSecurity:kCWSecurityNone])
+        akms |= rpi_wlan::AkmOpen;
+    if ([n supportsSecurity:kCWSecurityWPAPersonal] || [n supportsSecurity:kCWSecurityWPAPersonalMixed]
+        || [n supportsSecurity:kCWSecurityWPA2Personal] || [n supportsSecurity:kCWSecurityWPA3Transition])
+        akms |= rpi_wlan::AkmPsk;
+    if ([n supportsSecurity:kCWSecurityWPA3Personal] || [n supportsSecurity:kCWSecurityWPA3Transition])
+        akms |= rpi_wlan::AkmSae;
+    if ([n supportsSecurity:kCWSecurityWEP] || [n supportsSecurity:kCWSecurityDynamicWEP]
+        || [n supportsSecurity:kCWSecurityEnterprise] || [n supportsSecurity:kCWSecurityWPA3Enterprise]
+        || [n supportsSecurity:kCWSecurityOWE] || [n supportsSecurity:kCWSecurityOWETransition])
+        akms |= rpi_wlan::AkmOther;
+    return akms;
+}
+
+unsigned rpiimager_akms_for_ssid(const char *ssid_utf8)
+{
+    @autoreleasepool {
+        if (!ssid_utf8 || !*ssid_utf8)
+            return 0;
+        NSString *want = [NSString stringWithUTF8String:ssid_utf8];
+        CWInterface *iface = [[CWWiFiClient sharedWiFiClient] interface];
+        if (!want || !iface)
+            return 0;
+
+        // Cached results cost nothing; a scan blocks for a second or two.
+        NSSet<CWNetwork *> *networks = [iface cachedScanResults];
+        unsigned akms = 0;
+        for (CWNetwork *n in networks)
+            if ([n.ssid isEqualToString:want])
+                akms |= akmsOfNetwork(n);
+        if (akms == 0) {
+            NSError *err = nil;
+            networks = [iface scanForNetworksWithName:want error:&err];
+            if (err)
+                NSLog(@"rpi-imager CoreWLAN scan failed: %@", err);
+            for (CWNetwork *n in networks)
+                akms |= akmsOfNetwork(n);
+        }
+        return akms;
+    }
+}

@@ -151,6 +151,53 @@ class TestAccessibility : public QObject
 public:
     Q_INVOKABLE void setActive(bool active) { QAccessible::setActive(active); }
     Q_INVOKABLE bool isActive() const { return QAccessible::isActive(); }
+
+    // What the platform bridge is handed for an item: the attached
+    // properties in QML are not it. A password box's attached name, for
+    // one, reads empty while its Label relation still names it.
+    Q_INVOKABLE QVariantMap describe(QObject *item) const
+    {
+        QVariantMap out;
+        QAccessibleInterface *iface = item ? QAccessible::queryAccessibleInterface(item) : nullptr;
+        if (!iface)
+            return out;
+        const QAccessible::State st = iface->state();
+        out["role"] = int(iface->role());
+        out["name"] = iface->text(QAccessible::Name);
+        out["description"] = iface->text(QAccessible::Description);
+        out["checkable"] = bool(st.checkable);
+        out["checked"] = bool(st.checked);
+        out["passwordEdit"] = bool(st.passwordEdit);
+        QStringList labelledBy;
+        for (const auto &rel : iface->relations(QAccessible::Label))
+            labelledBy << rel.first->text(QAccessible::Name);
+        out["labelledBy"] = labelledBy;
+        return out;
+    }
+
+    // Collects what ImageWriter::announceToScreenReader sends, in place of
+    // the platform, which the offscreen plugin does not have.
+    Q_INVOKABLE void recordAnnouncements()
+    {
+        s_announcements.clear();
+        if (!s_installed) {
+            s_previous = QAccessible::installUpdateHandler(&TestAccessibility::capture);
+            s_installed = true;
+        }
+    }
+    Q_INVOKABLE QStringList announcements() const { return s_announcements; }
+
+private:
+    static void capture(QAccessibleEvent *event)
+    {
+        if (event->type() == QAccessible::Announcement)
+            s_announcements << static_cast<QAccessibleAnnouncementEvent *>(event)->message();
+        else if (s_previous)
+            s_previous(event);
+    }
+    static inline QStringList s_announcements;
+    static inline QAccessible::UpdateHandler s_previous = nullptr;
+    static inline bool s_installed = false;
 };
 
 // Counts which instrumented QML sites ran.

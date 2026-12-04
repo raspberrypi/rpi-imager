@@ -95,6 +95,7 @@ WizardStepBase {
                 
                 ImPasswordField {
                     id: fieldPassword
+                    accessibleLabel: labelPassword
                     objectName: "userPasswordField"
                     Layout.fillWidth: true
                     placeholderText: root.hasSavedUserPassword ? qsTr("Saved (hidden) — leave blank to keep") : qsTr("Enter password")
@@ -109,6 +110,7 @@ WizardStepBase {
                 
                 ImPasswordField {
                     id: fieldPasswordConfirm
+                    accessibleLabel: labelPasswordConfirm
                     objectName: "userPasswordConfirmField"
                     Layout.fillWidth: true
                     placeholderText: root.hasSavedUserPassword ? qsTr("Re-enter to change password") : qsTr("Re-enter password")

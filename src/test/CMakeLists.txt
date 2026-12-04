@@ -243,6 +243,14 @@ function(rpi_link_platform_file_ops target)
     endif()
 endfunction()
 
+# Which Wi-Fi tab the host network calls for. Header-only, so no platform.
+add_executable(wlan_security_test wlan_security_test.cpp)
+target_include_directories(wlan_security_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
+target_link_libraries(wlan_security_test PRIVATE Catch2::Catch2WithMain)
+target_compile_features(wlan_security_test PRIVATE cxx_std_20)
+target_compile_options(wlan_security_test PRIVATE -Wall -Wextra -Wpedantic)
+rpi_discover_tests(wlan_security_test)
+
 # Add the customization generator test executable
 # Includes the bundled crypto sources the generator now depends on for
 # credential derivation (yescrypt/sha256crypt password hashing).
@@ -275,6 +283,24 @@ target_compile_options(customization_generator_test PRIVATE
 
 # Register with CTest for automatic test discovery
 rpi_discover_tests(customization_generator_test)
+
+# Tools for wifi_sim/run_wifi_sim.sh, which checks the Wi-Fi output against
+# real hostapd, NetworkManager and netplan on simulated radios. Not tests here.
+add_executable(customisation_dump
+    wifi_sim/customisation_dump.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../customization_generator.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../dependencies/sha256crypt/sha256crypt.c)
+target_include_directories(customisation_dump PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
+target_link_libraries(customisation_dump PRIVATE Qt6::Core yescrypt)
+target_compile_features(customisation_dump PRIVATE cxx_std_20)
+if(UNIX AND NOT APPLE AND TARGET Qt6::DBus AND TARGET Qt6::Network)
+    add_executable(wifi_akm_probe
+        wifi_sim/akm_probe.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../linux/networkmanagerapi.cpp)
+    target_include_directories(wifi_akm_probe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
+    target_link_libraries(wifi_akm_probe PRIVATE Qt6::Core Qt6::DBus Qt6::Network)
+    target_compile_features(wifi_akm_probe PRIVATE cxx_std_20)
+endif()
 
 # Also add a custom target for manual running
 add_custom_target(test_customization_generator

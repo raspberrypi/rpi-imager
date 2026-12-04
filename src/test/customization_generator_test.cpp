@@ -3376,3 +3376,86 @@ TEST_CASE("A null byte in an SSID is escaped rather than truncating the name",
     CHECK(escaped.contains("\\0"));
     CHECK(escaped.contains("after"));
 }
+
+// ---------------------------------------------------------------------------
+// WPA3-Personal only (wifiMode "wpa3")
+// ---------------------------------------------------------------------------
+
+static QVariantMap wpa3Settings(const QString& passphrase = QStringLiteral("correct horse"))
+{
+    QVariantMap settings;
+    settings["wifiConfigured"] = true;
+    settings["wifiSSID"] = "Pi Towers";
+    settings["wifiMode"] = "wpa3";
+    settings["wifiPassword"] = passphrase;
+    settings["recommendedWifiCountry"] = "GB";
+    return settings;
+}
+
+TEST_CASE("WPA3-only firstrun switches the NetworkManager profile to SAE", "[wifi][wpa3]") {
+    const std::string s = QString::fromUtf8(
+        CustomisationGenerator::generateSystemdScript(wpa3Settings())).toStdString();
+
+    REQUIRE_THAT(s, ContainsSubstring("set_wlan"));
+    REQUIRE_THAT(s, ContainsSubstring("s/^key-mgmt=wpa-psk$/key-mgmt=sae/"));
+    REQUIRE_THAT(s, ContainsSubstring("preconfigured.nmconnection"));
+    // wpa_supplicant fallback: SAE alone, PMF required.
+    REQUIRE_THAT(s, ContainsSubstring("\tkey_mgmt=SAE\n"));
+    REQUIRE_THAT(s, ContainsSubstring("\tsae_password=\"correct horse\""));
+    REQUIRE_THAT(s, ContainsSubstring("ieee80211w=2"));
+    REQUIRE_THAT(s, !ContainsSubstring("WPA-PSK"));
+    REQUIRE_THAT(s, !ContainsSubstring("\tpsk="));
+}
+
+TEST_CASE("WPA3-only cloud-init uses an SAE auth block", "[wifi][wpa3][cloudinit]") {
+    const std::string y = QString::fromUtf8(
+        CustomisationGenerator::generateCloudInitNetworkConfig(wpa3Settings(), false)).toStdString();
+
+    REQUIRE_THAT(y, ContainsSubstring("          auth:\n"
+                                      "            key-management: sae\n"
+                                      "            password: \"correct horse\"\n"));
+    // The access-point-level shorthand would bring back transition mode.
+    REQUIRE_THAT(y, !ContainsSubstring("\n          password:"));
+}
+
+TEST_CASE("WPA3-only rpi-preseed sets key_mgmt to sae", "[wifi][wpa3][preseed]") {
+    const std::string s = QString::fromUtf8(
+        CustomisationGenerator::generateRpiPreseedToml(wpa3Settings())).toStdString();
+
+    REQUIRE_THAT(s, ContainsSubstring("password = \"correct horse\""));
+    REQUIRE_THAT(s, ContainsSubstring("key_mgmt = \"sae\""));
+}
+
+TEST_CASE("WPA3-only with a raw 64-hex key keeps WPA2/WPA3", "[wifi][wpa3][negative]") {
+    // SAE cannot use a raw key; anything else would leave the Pi off the network.
+    const QString hexKey(64, QLatin1Char('a'));
+    const QVariantMap settings = wpa3Settings(hexKey);
+
+    const std::string script = QString::fromUtf8(
+        CustomisationGenerator::generateSystemdScript(settings)).toStdString();
+    REQUIRE_THAT(script, ContainsSubstring("key_mgmt=WPA-PSK SAE"));
+    REQUIRE_THAT(script, !ContainsSubstring("key-mgmt=sae"));
+
+    const std::string yaml = QString::fromUtf8(
+        CustomisationGenerator::generateCloudInitNetworkConfig(settings, false)).toStdString();
+    REQUIRE_THAT(yaml, !ContainsSubstring("key-management: sae"));
+
+    const std::string toml = QString::fromUtf8(
+        CustomisationGenerator::generateRpiPreseedToml(settings)).toStdString();
+    REQUIRE_THAT(toml, !ContainsSubstring("key_mgmt"));
+}
+
+TEST_CASE("WPA2/WPA3 mode output is unchanged", "[wifi][wpa3]") {
+    QVariantMap settings = wpa3Settings();
+    settings["wifiMode"] = "secure";
+
+    const std::string script = QString::fromUtf8(
+        CustomisationGenerator::generateSystemdScript(settings)).toStdString();
+    REQUIRE_THAT(script, ContainsSubstring("key_mgmt=WPA-PSK SAE"));
+    REQUIRE_THAT(script, !ContainsSubstring("key-mgmt=sae"));
+
+    const std::string yaml = QString::fromUtf8(
+        CustomisationGenerator::generateCloudInitNetworkConfig(settings, false)).toStdString();
+    REQUIRE_THAT(yaml, ContainsSubstring("\n          password: \"correct horse\""));
+    REQUIRE_THAT(yaml, !ContainsSubstring("key-management"));
+}

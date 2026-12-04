@@ -26,6 +26,7 @@
 #include "systemmemorymanager.h"
 #include "downloadstatstelemetry.h"
 #include "wlancredentials.h"
+#include "wlan_security.h"
 #include "device_info.h"
 #include "platformquirks.h"
 #include "userfiles.h"
@@ -3969,6 +3970,16 @@ QString ImageWriter::getPSK()
 #endif
 
     return WlanCredentials::instance()->getPSK();
+}
+
+QString ImageWriter::getWifiModeForSSID(const QString &ssid)
+{
+    if (ssid.isEmpty() || sandboxRefuses("reading the Wi-Fi security type"))
+        return QString();
+    const unsigned akms = WlanCredentials::instance()->getAkmsForSSID(ssid.toUtf8());
+    const QString mode = QString::fromLatin1(rpi_wlan::wifiModeFor(rpi_wlan::classify(akms)));
+    qDebug() << "ImageWriter::getWifiModeForSSID(): AKMs" << Qt::hex << akms << "->" << mode;
+    return mode;
 }
 
 QString ImageWriter::getPSKForSSID(const QString &ssid)

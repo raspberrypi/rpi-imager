@@ -40,6 +40,10 @@ Item {
     
     // Accessibility
     property string accessibleDescription: ""
+    // Qt blanks a password box's name once a screen reader is on; the
+    // Label relation to this item still reaches VoiceOver, NVDA and Orca.
+    property Item accessibleLabel: null
+    onAccessibleLabelChanged: if (accessibleLabel) textField.Accessible.labelledBy = accessibleLabel
     
     // Control whether the eye icon should be shown
     // Set to false to hide the eye icon (e.g., when password is loaded from settings and field is empty)
@@ -76,9 +80,11 @@ Item {
         Accessible.description: {
             var base = root.accessibleDescription
             if (root.eyeToggleVisible) {
-                var toggleHint = root.passwordVisible 
-                    ? qsTr("Password is visible. Press F2 to hide.")
-                    : qsTr("Password is hidden. Press F2 to show.")
+                // Mac keyboards send F2 only with Fn by default.
+                var mac = Qt.platform.os === "osx" || Qt.platform.os === "macos"
+                var toggleHint = root.passwordVisible
+                    ? (mac ? qsTr("Password is visible. Press Fn-F2 to hide.") : qsTr("Password is visible. Press F2 to hide."))
+                    : (mac ? qsTr("Password is hidden. Press Fn-F2 to show.") : qsTr("Password is hidden. Press F2 to show."))
                 return base ? base + " " + toggleHint : toggleHint
             }
             return base
@@ -117,8 +123,12 @@ Item {
         
         // Match the text field height for a balanced look
         height: textField.height - 8
-        width: height
+        // Every pixel here comes off the floating label at the default window size.
+        width: Math.min(height, Style.scaled(32))
         padding: 0
+        // Material sets each side, overriding padding, and left the icon 8 px.
+        leftPadding: 2
+        rightPadding: 2
         
         visible: root.eyeToggleVisible
         opacity: root.eyeToggleVisible ? 1.0 : 0.0
@@ -181,6 +191,8 @@ Item {
     }
     
     Component.onCompleted: {
+        if (accessibleLabel)
+            textField.Accessible.labelledBy = accessibleLabel
         // Sync after a short delay to ensure WizardStepBase has finished setting KeyNavigation
         Qt.callLater(function() {
             syncKeyNavigation()
