@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Raspberry Pi Ltd
 
 #include "helper_maintenance.h"
+#include "physical_drive_path.h"
 #include "virtual_disk.h"
 #include "../drivelist/drivelist.h"
 
@@ -304,7 +305,39 @@ Result ejectDisk(const std::string& device_path) {
 }
 
 int physicalDriveNumber(const std::string& device_path) {
-    return parseDeviceNumber(device_path);
+    return strictPhysicalDriveNumber(device_path);
+}
+
+bool isSystemDisk(int drive_number) {
+    wchar_t dir[MAX_PATH] = {};
+    const UINT len = GetSystemWindowsDirectoryW(dir, MAX_PATH);
+    if (len < 2 || len >= MAX_PATH || dir[1] != L':') {
+        return true;
+    }
+    wchar_t volume[] = L"\\\\.\\X:";
+    volume[4] = dir[0];
+    // Zero access is enough to ask where a volume lies.
+    HANDLE h = CreateFileW(volume, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                           OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        return true;
+    }
+    // Room for a volume spanning 32 disks.
+    alignas(VOLUME_DISK_EXTENTS) BYTE buf[sizeof(VOLUME_DISK_EXTENTS) + 31 * sizeof(DISK_EXTENT)];
+    DWORD got = 0;
+    const BOOL ok = DeviceIoControl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nullptr, 0,
+                                    buf, sizeof(buf), &got, nullptr);
+    CloseHandle(h);
+    if (!ok) {
+        return true;
+    }
+    const auto* extents = reinterpret_cast<const VOLUME_DISK_EXTENTS*>(buf);
+    for (DWORD i = 0; i < extents->NumberOfDiskExtents; ++i) {
+        if (static_cast<int>(extents->Extents[i].DiskNumber) == drive_number) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void releaseVolumes(std::vector<void*>& held) {

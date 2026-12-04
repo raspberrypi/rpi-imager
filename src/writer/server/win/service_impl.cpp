@@ -112,19 +112,22 @@ proto::ErrorCode mapFileError(FileError e) {
     }
 }
 
-// §2 threat model: the helper refuses non-device paths. Only \\.\PhysicalDriveN
-// is accepted, mirroring the macOS helper's /dev/disk* restriction.
-bool isPhysicalDrivePath(const std::string& p) {
-    constexpr char kPrefix[] = "\\\\.\\PhysicalDrive";
-    const std::size_t n = sizeof(kPrefix) - 1;
-    if (p.size() <= n) return false;
-    for (std::size_t i = 0; i < n; ++i) {
-        if (std::tolower(static_cast<unsigned char>(p[i])) !=
-            std::tolower(static_cast<unsigned char>(kPrefix[i]))) {
-            return false;
-        }
+// §2 threat model: the helper acts on \\.\PhysicalDriveN and nothing else,
+// and never on the disk Windows is on. Returns true and sets `refused` when
+// the path is not one it may touch.
+bool refusesDrive(const std::string& path, const char* op, proto::ErrorInfo& refused) {
+    const int number = win_maint::physicalDriveNumber(path);
+    if (number < 0) {
+        refused = fail(proto::ERROR_DEVICE_PERMISSION,
+                       std::string(op) + ": not a \\\\.\\PhysicalDriveN path");
+        return true;
     }
-    return true;
+    if (win_maint::isSystemDisk(number)) {
+        refused = fail(proto::ERROR_DEVICE_PERMISSION,
+                       std::string(op) + ": refusing the system disk");
+        return true;
+    }
+    return false;
 }
 
 // Minimal Qt-free SHA-256 over CNG (BCrypt). The shipping client hash uses
@@ -301,10 +304,7 @@ proto::ErrorInfo Helper::handleUnsubscribeDrives() {
 proto::ErrorInfo Helper::handleOpenSession(const std::string& payload, std::string& out) {
     proto::OpenSessionRequest req;
     if (!req.ParseFromString(payload)) return fail(proto::ERROR_UNKNOWN, "bad OpenSessionRequest");
-    if (!isPhysicalDrivePath(req.device_path())) {
-        return fail(proto::ERROR_DEVICE_PERMISSION,
-                    "helper only opens \\\\.\\PhysicalDriveN paths");
-    }
+    if (proto::ErrorInfo no; refusesDrive(req.device_path(), "openSession", no)) return no;
 
     // Built in place: the atomics make Session immovable.
     const std::uint64_t id = next_id_++;
@@ -674,10 +674,7 @@ proto::ErrorInfo Helper::handleCleanDisk(const std::string& payload) {
     if (!req.ParseFromString(payload)) {
         return fail(proto::ERROR_UNKNOWN, "bad PathRequest");
     }
-    if (!isPhysicalDrivePath(req.device_path())) {
-        return fail(proto::ERROR_DEVICE_PERMISSION,
-                    "helper only cleans \\\\.\\PhysicalDriveN paths");
-    }
+    if (proto::ErrorInfo no; refusesDrive(req.device_path(), "cleanDisk", no)) return no;
     releaseHeldVolumes(req.device_path());
 
     std::vector<void*> held;
@@ -699,10 +696,7 @@ proto::ErrorInfo Helper::handleRescanDisk(const std::string& payload) {
     if (!req.ParseFromString(payload)) {
         return fail(proto::ERROR_UNKNOWN, "bad PathRequest");
     }
-    if (!isPhysicalDrivePath(req.device_path())) {
-        return fail(proto::ERROR_DEVICE_PERMISSION,
-                    "helper only rescans \\\\.\\PhysicalDriveN paths");
-    }
+    if (proto::ErrorInfo no; refusesDrive(req.device_path(), "rescanDisk", no)) return no;
     const auto r = win_maint::rescanDisk(req.device_path());
     if (r == win_maint::Result::Success) {
         return ok();
@@ -717,6 +711,7 @@ proto::ErrorInfo Helper::handleUnmount(const std::string& payload) {
     if (!req.ParseFromString(payload)) {
         return fail(proto::ERROR_UNKNOWN, "bad PathRequest");
     }
+    if (proto::ErrorInfo no; refusesDrive(req.device_path(), "unmount", no)) return no;
     releaseHeldVolumes(req.device_path());
     const auto r = win_maint::unmountDisk(req.device_path());
     if (r == win_maint::Result::Success) {
@@ -734,6 +729,7 @@ proto::ErrorInfo Helper::handleEject(const std::string& payload) {
     if (!req.ParseFromString(payload)) {
         return fail(proto::ERROR_UNKNOWN, "bad PathRequest");
     }
+    if (proto::ErrorInfo no; refusesDrive(req.device_path(), "eject", no)) return no;
     releaseHeldVolumes(req.device_path());
     const auto r = win_maint::ejectDisk(req.device_path());
     if (r == win_maint::Result::Success) {
@@ -851,14 +847,30 @@ std::wstring pipeNameFromArgs(int argc, char** argv) {
     return std::wstring();
 }
 
-// Creates a named-pipe security descriptor granting generic access to
-// interactive users (§14.4). Caller must LocalFree the returned descriptor.
-PSECURITY_DESCRIPTOR createPipeSecurityDescriptor() {
+// The value following `flag` in argv, or empty.
+std::string argValue(int argc, char** argv, const char* flag) {
+    for (int i = 0; i + 1 < argc; ++i) {
+        if (std::string(argv[i]) == flag) {
+            return argv[i + 1];
+        }
+    }
+    return {};
+}
+
+// A descriptor admitting only the user who launched the helper, named by
+// --client-sid. Granting every interactive user let anyone logged on to the
+// machine reach the pipe. Caller must LocalFree it; null if the SID is bad.
+PSECURITY_DESCRIPTOR createPipeSecurityDescriptor(const std::string& client_sid) {
+    const std::wstring sid(client_sid.begin(), client_sid.end());
+    PSID parsed = nullptr;
+    if (sid.empty() || !ConvertStringSidToSidW(sid.c_str(), &parsed)) {
+        return nullptr;
+    }
+    LocalFree(parsed);
+    const std::wstring sddl = L"D:(A;;GA;;;" + sid + L")";
     PSECURITY_DESCRIPTOR psd = nullptr;
-    // IU = INTERACTIVE USERS; allows the unprivileged GUI client to connect
-    // to the elevated helper's pipe server.
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            L"D:(A;;GA;;;IU)", SDDL_REVISION_1, &psd, nullptr)) {
+            sddl.c_str(), SDDL_REVISION_1, &psd, nullptr)) {
         return nullptr;
     }
     return psd;
@@ -925,12 +937,14 @@ void serviceLoop(HANDLE pipe, DWORD client_pid) {
 
 int RpiImagerWriterServiceMainWin(int argc, char** argv) {
     const std::wstring pipe_name = pipeNameFromArgs(argc, argv);
-    if (pipe_name.empty()) {
-        return 2;  // misuse: launched without a pipe name
+    // Only the client's own pipe name: this runs elevated and would
+    // otherwise serve under any name it was handed.
+    if (pipe_name.rfind(L"\\\\.\\pipe\\rpi-imager-writer-", 0) != 0) {
+        return 2;
     }
 
-    // §14.4: restrict the pipe to interactive users; reject remote clients.
-    PSECURITY_DESCRIPTOR psd = createPipeSecurityDescriptor();
+    PSECURITY_DESCRIPTOR psd =
+        createPipeSecurityDescriptor(argValue(argc, argv, "--client-sid"));
     if (psd == nullptr) {
         return 4;
     }

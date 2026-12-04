@@ -24,6 +24,7 @@
 #include <shellapi.h>
 #include <objbase.h>
 #include <aclapi.h>
+#include <sddl.h>
 
 #include <algorithm>
 #include <atomic>
@@ -120,6 +121,26 @@ void allowAdministratorsToShareHandles() {
     LocalFree(sd);
 }
 
+// This process's user as a SID string, or empty.
+std::wstring currentUserSid() {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        return {};
+    }
+    BYTE buf[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    DWORD len = 0;
+    std::wstring out;
+    if (GetTokenInformation(token, TokenUser, buf, sizeof(buf), &len)) {
+        LPWSTR text = nullptr;
+        if (ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buf)->User.Sid, &text)) {
+            out = text;
+            LocalFree(text);
+        }
+    }
+    CloseHandle(token);
+    return out;
+}
+
 } // namespace
 
 struct WindowsUacBackend::State {
@@ -190,7 +211,14 @@ bool ensureConnectedImpl(WindowsUacBackend::State* st,
 
     const std::wstring helper = helperExePath(st->options);
 
-    std::wstring params = L"--pipe " + pipe_name;
+    // The helper admits this user alone to its pipe.
+    const std::wstring sid = currentUserSid();
+    if (sid.empty()) {
+        err = makeError(proto_ns::ERROR_HELPER_NOT_INSTALLED, "Could not read the user's SID",
+                        static_cast<int>(GetLastError()));
+        return false;
+    }
+    std::wstring params = L"--pipe " + pipe_name + L" --client-sid " + sid;
 
     SHELLEXECUTEINFOW sei{};
     sei.cbSize = sizeof(sei);
@@ -242,6 +270,17 @@ bool ensureConnectedImpl(WindowsUacBackend::State* st,
                             "Timed out connecting to the privileged helper pipe");
             return false;
         }
+    }
+
+    // The name was on the helper's command line for anyone to read and
+    // serve first; only the process just elevated may be at the other end.
+    ULONG server_pid = 0;
+    if (!GetNamedPipeServerProcessId(pipe, &server_pid)
+        || server_pid != GetProcessId(st->helper_process)) {
+        CloseHandle(pipe);
+        err = makeError(proto_ns::ERROR_HELPER_NOT_INSTALLED,
+                        "The helper pipe belongs to another process");
+        return false;
     }
 
     st->pipe = pipe;

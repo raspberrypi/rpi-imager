@@ -30,7 +30,9 @@ HANDLE openPipeClient(const std::wstring& name) {
 HANDLE createPipeServer(const std::wstring& name, SECURITY_ATTRIBUTES* sa) {
     return CreateNamedPipeW(
         name.c_str(),
-        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+        // First instance only: a pipe someone made earlier under this name
+        // would keep its own security and take our client.
+        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
         PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
         1,                       // a single client (the launching GUI)
         64 * 1024, 64 * 1024,

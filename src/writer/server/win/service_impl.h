@@ -17,7 +17,7 @@
 
 namespace rpi_imager::writer {
 
-// Parses argv (expects "--pipe <name>"), creates the named-pipe server,
+// Parses argv (expects "--pipe <name> --client-sid <sid>"), creates the named-pipe server,
 // authenticates and services one client for the process lifetime, and exits
 // when the control pipe disconnects (§14.8 disconnect watchdog). Returns a
 // process exit code.

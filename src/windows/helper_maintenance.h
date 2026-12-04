@@ -25,8 +25,11 @@ const std::string& lastDetail();
 Result unmountDisk(const std::string& device_path);
 Result ejectDisk(const std::string& device_path);
 
-// -1 unless device_path is \\.\PhysicalDriveN.
+// -1 unless device_path is exactly \\.\PhysicalDriveN.
 int physicalDriveNumber(const std::string& device_path);
+
+// Whether Windows itself is on this disk. True if that cannot be found out.
+bool isSystemDisk(int drive_number);
 
 // Dismounts every volume on the disk, then deletes its partition table.
 // Volumes on fixed disks stay locked and open in `held` until released, so

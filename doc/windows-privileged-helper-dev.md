@@ -24,6 +24,21 @@ Unsigned local builds therefore fail peer auth. This guide explains how FOSS
 developers can sign **both** binaries for local testing without a commercial
 certificate.
 
+## What the helper refuses
+
+- **Paths other than `\\.\PhysicalDriveN`.** The whole string must match:
+  Win32 resolves `..` in a `\\.\` path, so a prefix match would let
+  `\\.\PhysicalDrive1\..\C:\file` open that file elevated.
+- **The disk Windows is on**, for open, clean, unmount, eject and rescan.
+- **Other users.** The pipe admits only the SID passed as `--client-sid`, and
+  is created with `FILE_FLAG_FIRST_PIPE_INSTANCE`. The client checks that the
+  pipe's server is the process it elevated.
+
+Peer auth, below, proves which file the client was started from. It does not
+prove what is running in it: code injected into a genuine `rpi-imager.exe` by
+the same user passes. UAC is not a boundary between a user and their own
+elevated processes.
+
 ## What peer auth checks
 
 After `WinVerifyTrust` succeeds on the client binary, the helper inspects the

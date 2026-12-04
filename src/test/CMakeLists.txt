@@ -370,6 +370,13 @@ add_custom_target(test_privileged_writer_fault
 # discovered by CTest because it requires an out-of-band launchctl
 # bootstrap of the helper. Run manually:
 #   build/test/macos_xpc_smoke
+# The Windows helper's path check is plain C++, so it is tested on every host.
+add_executable(physical_drive_path_test physical_drive_path_test.cpp)
+target_include_directories(physical_drive_path_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
+target_link_libraries(physical_drive_path_test PRIVATE Catch2::Catch2WithMain)
+target_compile_features(physical_drive_path_test PRIVATE cxx_std_20)
+rpi_discover_tests(physical_drive_path_test)
+
 if(APPLE)
     add_executable(macos_xpc_smoke
         macos_xpc_smoke.cpp
