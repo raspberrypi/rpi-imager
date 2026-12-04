@@ -11,6 +11,9 @@ rpi-imager (2.1.0~rc4-1) UNRELEASED; urgency=high
       Windows is on, and admits only the user who launched it.
     - macOS: the helper refuses clients without the hardened runtime, bounds
       unmount as it does open, and ties each session to its connection.
+    - macOS: each write asks the user to authenticate. Any local process
+      could otherwise run Imager's command line and erase a disk unasked.
+      Running as root is not asked.
 
  -- Tom Dewey <tom.dewey@raspberrypi.com>  Fri, 04 Dec 2026 16:51:16 +0000
 

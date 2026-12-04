@@ -15,6 +15,7 @@
 #include "drivelist/drivelist.h"
 #include "disk_arbitration.h"
 #include "client_signature.h"
+#include "write_authorization.h"
 #include <os/log.h>
 #include <bsm/libbsm.h>
 #include <sys/mount.h>
@@ -382,6 +383,38 @@ std::size_t sessionsForOwner(const void* owner) {
         if (sess && sess->owner == owner) ++n;
     }
     return n;
+}
+
+// A client can send nil, or another class, where the protocol says NSString;
+// either becomes the empty path, which every check refuses.
+std::string pathOf(NSString* devicePath) {
+    if (![devicePath isKindOfClass:[NSString class]] || !devicePath.UTF8String) {
+        return {};
+    }
+    return devicePath.UTF8String;
+}
+
+std::string bsdDiskBaseFromPath(const std::string& path);
+
+rpi_imager::writer::WriteGrants& writeGrants() {
+    static rpi_imager::writer::WriteGrants grants;
+    return grants;
+}
+
+// Whether the user has let the calling connection write this disk.
+bool callerMayWrite(const std::string& path) {
+    const std::string disk = bsdDiskBaseFromPath(path);
+    const void* owner = callingConnection();
+    bool in_use = false;
+    {
+        std::lock_guard<std::mutex> lk(sessionMutex());
+        for (const auto& [_, sess] : sessionTable()) {
+            in_use = in_use || (sess && sess->owner == owner
+                                && bsdDiskBaseFromPath(sess->device_path) == disk);
+        }
+    }
+    return !disk.empty()
+           && writeGrants().live(owner, disk, std::chrono::steady_clock::now(), in_use);
 }
 
 // ----- Audit log -----------------------------------------------------------
@@ -860,6 +893,7 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
     pid_t pid_for_handler = pid;
     const void* owner_for_handler = (__bridge const void*)connection;
     connection.invalidationHandler = ^{
+        writeGrants().forget(owner_for_handler);
         std::vector<std::uint64_t> orphaned;
         {
             std::lock_guard<std::mutex> lk(sessionMutex());
@@ -1039,6 +1073,42 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
     reply([out copy], nil);
 }
 
+- (void)authorizeDevice:(NSString*)devicePath
+          authorization:(NSData*)externalForm
+                  reply:(void (^)(BOOL, NSString* _Nullable, int32_t))reply {
+    const std::string path = pathOf(devicePath);
+    NSXPCConnection* conn = NSXPCConnection.currentConnection;
+    const pid_t client_pid = conn ? conn.processIdentifier : 0;
+    if (!isValidDiskPath(path) || isSystemDiskPath(path)) {
+        auditLogf(@"REJECT authorize path=%s pid=%d", path.c_str(), client_pid);
+        reply(NO, @"authorizeDevice: not a removable disk node", 0);
+        return;
+    }
+    if (callerMayWrite(path)) {
+        reply(YES, nil, 0);
+        return;
+    }
+    std::string why;
+    if (!rpi_imager::writer::ensureWriteDiskRight(why)) {
+        auditLogf(@"REJECT authorize path=%s pid=%d reason=%s", path.c_str(), client_pid,
+                  why.c_str());
+        reply(NO, [NSString stringWithUTF8String:why.c_str()], 0);
+        return;
+    }
+    const std::string disk = bsdDiskBaseFromPath(path);
+    // Blocks for as long as the user takes to answer.
+    const OSStatus status = rpi_imager::writer::authenticateForDisk(externalForm, disk);
+    if (status != errAuthorizationSuccess) {
+        auditLogf(@"REJECT authorize path=%s pid=%d status=%d", path.c_str(), client_pid,
+                  (int)status);
+        reply(NO, @"authorizeDevice: the user did not authorise this disk", (int32_t)status);
+        return;
+    }
+    writeGrants().grant(callingConnection(), disk, std::chrono::steady_clock::now());
+    auditLogf(@"OK authorize disk=%s pid=%d", disk.c_str(), client_pid);
+    reply(YES, nil, 0);
+}
+
 - (void)unmountDevice:(NSString*)devicePath
                 reply:(void (^)(BOOL, NSString* _Nullable, int32_t))reply {
     namespace da = rpi_imager::writer::da;
@@ -1046,7 +1116,7 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
     NSXPCConnection* conn = NSXPCConnection.currentConnection;
     pid_t client_pid = conn ? conn.processIdentifier : 0;
 
-    std::string path = devicePath.UTF8String;
+    std::string path = pathOf(devicePath);
 
     // The same bounds as openDevice: the unmount is forced.
     if (!isValidDiskPath(path) || isSystemDiskPath(path)) {
@@ -1054,6 +1124,12 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
         reply(NO, @"unmountDevice: not a removable disk node", 0);
         return;
     }
+    if (!callerMayWrite(path)) {
+        auditLogf(@"REJECT unmount path=%s pid=%d reason=not-authorised", path.c_str(), client_pid);
+        reply(NO, @"unmountDevice: the user has not authorised this disk", 0);
+        return;
+    }
+    const void* owner = callingConnection();
 
     // DiskArbitration must run on the helper main run loop. NSXPC may
     // deliver this method on a worker thread; hop to the main queue
@@ -1061,6 +1137,8 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
     // thread is parked in CFRunLoopRun (that deadlocks and stalls the
     // client on "Unmounting drive...").
     auto finish = ^(da::Result result) {
+        // An unmount can take most of the idle period; the open follows it.
+        writeGrants().touch(owner, bsdDiskBaseFromPath(path), std::chrono::steady_clock::now());
         if (result == da::Result::Success) {
             auditLogf(@"OK unmount path=%s pid=%d", path.c_str(), client_pid);
             reply(YES, nil, 0);
@@ -1089,7 +1167,7 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
 
 - (void)probeDeviceAccess:(NSString*)devicePath
                     reply:(void (^)(int32_t, NSString* _Nullable))reply {
-    const std::string path = devicePath.UTF8String;
+    const std::string path = pathOf(devicePath);
     if (!isValidDiskPath(path) || isSystemDiskPath(path)) {
         auditLogf(@"REJECT probeDeviceAccess path=%s", path.c_str());
         reply(0, @"probeDeviceAccess: not a removable disk node");
@@ -1110,7 +1188,7 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
 
 - (void)openDevice:(NSString*)devicePath
               reply:(void (^)(uint64_t, NSString* _Nullable, int32_t))reply {
-    std::string path = devicePath.UTF8String;
+    std::string path = pathOf(devicePath);
 
     // SECURITY: defence in depth. Even with the connecting-client check,
     // a compromised client should not be able to open arbitrary paths.
@@ -1140,6 +1218,12 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
                   @"openDevice: %@ contains the system root volume; refusing",
                   devicePath],
               0);
+        return;
+    }
+
+    if (!callerMayWrite(path)) {
+        auditLogf(@"REJECT openDevice path=%s reason=not-authorised", path.c_str());
+        reply(0, @"openDevice: the user has not authorised this disk", 0);
         return;
     }
 
@@ -2031,6 +2115,9 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
         device = drained->device_path;
         bytes = drained->bytes_written.load();
         pid = drained->client_pid;
+        // The idle period runs from the close, however long the write took.
+        writeGrants().touch(drained->owner, bsdDiskBaseFromPath(device),
+                            std::chrono::steady_clock::now());
         bulk_queue = drained->bulk_queue;
         drained->discard_queued->store(true);
     }

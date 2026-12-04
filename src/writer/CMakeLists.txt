@@ -176,6 +176,8 @@ add_executable(rpi-imager-writer
     server/mac/disk_arbitration.mm
     server/mac/client_signature.h
     server/mac/client_signature.mm
+    server/mac/write_authorization.h
+    server/mac/write_authorization.mm
     server/mac/service_impl.mm
     # §5 - block-device enumeration runs on the helper side. The same
     # DiskArbitration/IOKit source the client compiles in is reused

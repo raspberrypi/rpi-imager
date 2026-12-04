@@ -69,6 +69,18 @@ extern NSString* const RpiImagerWriterServiceName;
 // and is now torn down, NO if it wasn't subscribed to begin with.
 - (void)unsubscribeDriveChangesWithReply:(void (^)(BOOL wasSubscribed))reply;
 
+// Asks the user to let this connection erase and write the disk. Unmount and
+// open are refused without it. `externalForm` is the client's own
+// AuthorizationRef, made external; the helper, not the client, checks it, so
+// the system prompt cannot be skipped. The grant covers the steps of one
+// write and lapses when the disk has been idle for two minutes.
+// `osStatus` is the Authorization Services result, e.g. -60006 for Cancel.
+- (void)authorizeDevice:(NSString*)devicePath
+          authorization:(NSData*)externalForm
+                  reply:(void (^)(BOOL success,
+                                  NSString* _Nullable errorDetail,
+                                  int32_t osStatus))reply;
+
 // Unmount all volumes belonging to the given block device.
 //
 // `devicePath` is the BSD name with the /dev/ prefix (e.g. "/dev/disk7").
