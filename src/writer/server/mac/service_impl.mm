@@ -1110,8 +1110,6 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
 
 - (void)openDevice:(NSString*)devicePath
               reply:(void (^)(uint64_t, NSString* _Nullable, int32_t))reply {
-    NSLog(@"rpi-imager-writer: openDevice %@", devicePath);
-
     std::string path = devicePath.UTF8String;
 
     // SECURITY: defence in depth. Even with the connecting-client check,
