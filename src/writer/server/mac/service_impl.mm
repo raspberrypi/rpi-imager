@@ -371,12 +371,10 @@ void scheduleIdleExitOnIdleQueue() {
     dispatch_resume(t);
 }
 
-// Identifies the connection whose request is being served.
 const void* callingConnection() {
     return (__bridge const void*)NSXPCConnection.currentConnection;
 }
 
-// Count current sessions opened by one connection.
 std::size_t sessionsForOwner(const void* owner) {
     std::size_t n = 0;
     for (const auto& [_, sess] : sessionTable()) {
@@ -401,7 +399,6 @@ rpi_imager::writer::WriteGrants& writeGrants() {
     return grants;
 }
 
-// Whether the user has let the calling connection write this disk.
 bool callerMayWrite(const std::string& path) {
     const std::string disk = bsdDiskBaseFromPath(path);
     const void* owner = callingConnection();
@@ -853,9 +850,7 @@ bool clientPassesRequirement(NSXPCConnection* connection) {
 shouldAcceptNewConnection:(NSXPCConnection*)connection {
     (void)listener;
 
-    // SECURITY: validate the connecting client's code signature. Only a
-    // build configured with RPI_IMAGER_WRITER_DEV_MODE=ON has the
-    // RPI_IMAGER_WRITER_DEV=1 bypass; a release has no such switch.
+    // Only a RPI_IMAGER_WRITER_DEV_MODE=ON build has the bypass.
 #ifdef RPI_IMAGER_WRITER_ALLOW_DEV_MODE
     char* devEnv = getenv("RPI_IMAGER_WRITER_DEV");
     bool dev_mode = devEnv && devEnv[0] == '1';
@@ -1073,40 +1068,32 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
     reply([out copy], nil);
 }
 
+- (void)isDeviceAuthorized:(NSString*)devicePath reply:(void (^)(BOOL))reply {
+    reply(callerMayWrite(pathOf(devicePath)));
+}
+
 - (void)authorizeDevice:(NSString*)devicePath
-          authorization:(NSData*)externalForm
-                  reply:(void (^)(BOOL, NSString* _Nullable, int32_t))reply {
+                  reply:(void (^)(BOOL, NSString* _Nullable))reply {
     const std::string path = pathOf(devicePath);
     NSXPCConnection* conn = NSXPCConnection.currentConnection;
     const pid_t client_pid = conn ? conn.processIdentifier : 0;
     if (!isValidDiskPath(path) || isSystemDiskPath(path)) {
         auditLogf(@"REJECT authorize path=%s pid=%d", path.c_str(), client_pid);
-        reply(NO, @"authorizeDevice: not a removable disk node", 0);
-        return;
-    }
-    if (callerMayWrite(path)) {
-        reply(YES, nil, 0);
-        return;
-    }
-    std::string why;
-    if (!rpi_imager::writer::ensureWriteDiskRight(why)) {
-        auditLogf(@"REJECT authorize path=%s pid=%d reason=%s", path.c_str(), client_pid,
-                  why.c_str());
-        reply(NO, [NSString stringWithUTF8String:why.c_str()], 0);
+        reply(NO, @"authorizeDevice: not a removable disk node");
         return;
     }
     const std::string disk = bsdDiskBaseFromPath(path);
-    // Blocks for as long as the user takes to answer.
-    const OSStatus status = rpi_imager::writer::authenticateForDisk(externalForm, disk);
-    if (status != errAuthorizationSuccess) {
-        auditLogf(@"REJECT authorize path=%s pid=%d status=%d", path.c_str(), client_pid,
-                  (int)status);
-        reply(NO, @"authorizeDevice: the user did not authorise this disk", (int32_t)status);
-        return;
-    }
     writeGrants().grant(callingConnection(), disk, std::chrono::steady_clock::now());
-    auditLogf(@"OK authorize disk=%s pid=%d", disk.c_str(), client_pid);
-    reply(YES, nil, 0);
+    auditLogf(@"OK authorize disk=%s pid=%d uid=%d", disk.c_str(), client_pid,
+              conn ? (int)conn.effectiveUserIdentifier : -1);
+    reply(YES, nil);
+}
+
+- (void)releaseDevice:(NSString*)devicePath reply:(void (^)(BOOL))reply {
+    const std::string disk = bsdDiskBaseFromPath(pathOf(devicePath));
+    writeGrants().revoke(callingConnection(), disk);
+    auditLogf(@"OK release disk=%s", disk.c_str());
+    reply(YES);
 }
 
 - (void)unmountDevice:(NSString*)devicePath
@@ -2115,7 +2102,7 @@ shouldAcceptNewConnection:(NSXPCConnection*)connection {
         device = drained->device_path;
         bytes = drained->bytes_written.load();
         pid = drained->client_pid;
-        // The idle period runs from the close, however long the write took.
+        // Idle from the close, however long the write took.
         writeGrants().touch(drained->owner, bsdDiskBaseFromPath(device),
                             std::chrono::steady_clock::now());
         bulk_queue = drained->bulk_queue;

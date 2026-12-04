@@ -58,32 +58,17 @@ TEST_CASE("A grant lapses when the disk has been idle", "[privileged][macos][sec
     }
 }
 
-TEST_CASE("Only the helper's own rule is accepted for the right", "[privileged][macos][security]")
+TEST_CASE("A finished write gives its grant back", "[privileged][macos][security]")
 {
-    NSDictionary* ours = writeDiskRightDefinition();
-    CHECK(isWriteDiskRight(ours));
-    CHECK([ours[@"shared"] isEqual:@NO]);
-    CHECK([ours[@"timeout"] isEqual:@0]);
+    WriteGrants grants;
+    int a = 0;
+    const auto t0 = Clock::now();
+    grants.grant(&a, "disk4", t0);
+    grants.grant(&a, "disk5", t0);
 
-    // What the database adds to a stored right does not matter.
-    NSMutableDictionary* stored = [ours mutableCopy];
-    stored[@"created"] = @1.0;
-    stored[@"default-prompt"] = @{@"": @"text"};
-    CHECK(isWriteDiskRight(stored));
-
-    // A right planted before installation to let everything through.
-    CHECK_FALSE(isWriteDiskRight(@{@"class": @"allow"}));
-    CHECK_FALSE(isWriteDiskRight(nil));
-    for (NSString* key in ours) {
-        NSMutableDictionary* altered = [ours mutableCopy];
-        [altered removeObjectForKey:key];
-        INFO(key.UTF8String);
-        CHECK_FALSE(isWriteDiskRight(altered));
-    }
-    NSMutableDictionary* cached = [ours mutableCopy];
-    cached[@"timeout"] = @300;
-    CHECK_FALSE(isWriteDiskRight(cached));
-    NSMutableDictionary* shared = [ours mutableCopy];
-    shared[@"shared"] = @YES;
-    CHECK_FALSE(isWriteDiskRight(shared));
+    grants.revoke(&a, "disk4");
+    CHECK_FALSE(grants.live(&a, "disk4", t0, false));
+    // Not even an open session revives it.
+    CHECK_FALSE(grants.live(&a, "disk4", t0, true));
+    CHECK(grants.live(&a, "disk5", t0, false));
 }

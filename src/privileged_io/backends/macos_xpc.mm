@@ -4,7 +4,7 @@
 #include "macos_xpc.h"
 
 #import <Foundation/Foundation.h>
-#import <Security/Security.h>
+#import <LocalAuthentication/LocalAuthentication.h>
 #import <ServiceManagement/ServiceManagement.h>
 #import "../../writer/server/mac/RpiImagerWriterProtocol.h"
 
@@ -103,10 +103,6 @@ struct MacOSXpcBackend::State {
     int           bulk_fd = -1;
     void*         bulk_base = nullptr;
     std::size_t   bulk_size = 0;
-
-    // Our side of the user's consent; the helper redeems it per disk.
-    AuthorizationRef authorization = nullptr;
-    std::mutex authorization_mutex;
 
     NSXPCConnection* ensureConnection() {
         std::lock_guard<std::mutex> lk(connection_mutex);
@@ -655,71 +651,91 @@ Result<void> MacOSXpcBackend::unsubscribeDrives() {
 
 namespace {
 
-// Has the helper ask the user to let us write the disk; it answers at once
-// while an earlier grant is live. Unmount and open are refused without it.
-Result<void> authorizeDevice(MacOSXpcBackend::State& state, NSXPCConnection* conn,
+// Waits for one reply from the helper; false if it never comes.
+template <typename Call>
+bool helperAnswers(NSXPCConnection* conn, Call call) {
+    __block bool answered = false;
+    id<RpiImagerWriterProtocol> proxy =
+        [conn synchronousRemoteObjectProxyWithErrorHandler:^(NSError*) {}];
+    call(proxy, ^{ answered = true; });
+    return answered;
+}
+
+// "/dev/rdisk4" as the user knows it: "disk4".
+std::string diskName(const std::string& device_path) {
+    std::string name = device_path.substr(device_path.find_last_of('/') + 1);
+    return name.rfind("rdisk", 0) == 0 ? name.substr(1) : name;
+}
+
+// Asks the user, by Touch ID, Apple Watch or password, to let this write go
+// ahead, and tells the helper they agreed. Nothing is asked while an earlier
+// answer for the disk still stands, or of root, which can write disks anyway.
+Result<void> authorizeDevice(MacOSXpcBackend::State&, NSXPCConnection* conn,
                              const std::string& device_path) {
-    NSData* form = nil;
-    {
-        std::lock_guard<std::mutex> lk(state.authorization_mutex);
-        if (!state.authorization
-            && AuthorizationCreate(NULL, NULL, kAuthorizationFlagDefaults, &state.authorization)
-                   != errAuthorizationSuccess) {
-            state.authorization = nullptr;
-            return Result<void>::failure(makeError(
-                proto::ERROR_DEVICE_PERMISSION, "could not create an authorisation"));
-        }
-        AuthorizationExternalForm external;
-        if (AuthorizationMakeExternalForm(state.authorization, &external)
-            != errAuthorizationSuccess) {
-            return Result<void>::failure(makeError(
-                proto::ERROR_DEVICE_PERMISSION, "could not export the authorisation"));
-        }
-        form = [NSData dataWithBytes:&external length:sizeof(external)];
-    }
-
-    struct AuthState {
-        std::mutex m;
-        std::condition_variable cv;
-        bool done = false;
-        bool ok = false;
-        std::string detail;
-        std::int32_t status = 0;
-    };
-    auto sync = std::make_shared<AuthState>();
-    id<RpiImagerWriterProtocol> proxy = [conn remoteObjectProxyWithErrorHandler:
-        ^(NSError* error) {
-            std::lock_guard<std::mutex> lk(sync->m);
-            if (error.localizedDescription) {
-                sync->detail = error.localizedDescription.UTF8String;
-            }
-            sync->done = true;
-            sync->cv.notify_one();
-        }];
-    [proxy authorizeDevice:[NSString stringWithUTF8String:device_path.c_str()]
-             authorization:form
-                     reply:^(BOOL ok, NSString* _Nullable detail, int32_t status) {
-        std::lock_guard<std::mutex> lk(sync->m);
-        sync->ok = ok;
-        sync->status = status;
-        if (detail) sync->detail = detail.UTF8String;
-        sync->done = true;
-        sync->cv.notify_one();
-    }];
-
-    // A person is typing a password; allow them ten minutes.
-    std::unique_lock<std::mutex> lk(sync->m);
-    if (!sync->cv.wait_for(lk, std::chrono::minutes(10), [&] { return sync->done; })) {
-        return Result<void>::failure(makeError(
-            proto::ERROR_DEVICE_PERMISSION, "authorisation timed out"));
-    }
-    if (sync->ok) {
+    NSString* path = [NSString stringWithUTF8String:device_path.c_str()];
+    __block BOOL standing = NO;
+    helperAnswers(conn, ^(id<RpiImagerWriterProtocol> proxy, void (^done)()) {
+        [proxy isDeviceAuthorized:path reply:^(BOOL yes) { standing = yes; done(); }];
+    });
+    if (standing) {
         return Result<void>::success();
     }
-    return Result<void>::failure(makeError(
-        sync->status == errAuthorizationCanceled ? proto::ERROR_OPERATION_CANCELLED
-                                                 : proto::ERROR_DEVICE_PERMISSION,
-        "not authorised to write " + device_path + ": " + sync->detail, sync->status));
+
+    if (::geteuid() != 0) {
+        struct Asked {
+            std::mutex m;
+            std::condition_variable cv;
+            bool done = false;
+            bool ok = false;
+            long code = 0;
+            std::string detail;
+        };
+        auto asked = std::make_shared<Asked>();
+        LAContext* context = [[LAContext alloc] init];
+        NSString* reason = [NSString stringWithFormat:@"erase and write %s",
+                                                      diskName(device_path).c_str()];
+        [context evaluatePolicy:LAPolicyDeviceOwnerAuthentication
+                localizedReason:reason
+                          reply:^(BOOL ok, NSError* _Nullable error) {
+            std::lock_guard<std::mutex> lk(asked->m);
+            asked->ok = ok;
+            asked->code = error.code;
+            if (error.localizedDescription) asked->detail = error.localizedDescription.UTF8String;
+            asked->done = true;
+            asked->cv.notify_one();
+        }];
+        std::unique_lock<std::mutex> lk(asked->m);
+        const bool answered =
+            asked->cv.wait_for(lk, std::chrono::minutes(10), [&] { return asked->done; });
+        // One answer, one write: the context must not be reusable.
+        [context invalidate];
+        if (!answered || !asked->ok) {
+            const bool cancelled = asked->code == LAErrorUserCancel
+                                   || asked->code == LAErrorAppCancel
+                                   || asked->code == LAErrorSystemCancel;
+            return Result<void>::failure(makeError(
+                cancelled ? proto::ERROR_OPERATION_CANCELLED : proto::ERROR_DEVICE_PERMISSION,
+                "not authorised to write " + device_path
+                    + (asked->detail.empty() ? "" : ": " + asked->detail),
+                static_cast<int>(asked->code)));
+        }
+    }
+
+    __block BOOL granted = NO;
+    __block std::string detail;
+    helperAnswers(conn, ^(id<RpiImagerWriterProtocol> proxy, void (^done)()) {
+        [proxy authorizeDevice:path reply:^(BOOL ok, NSString* _Nullable why) {
+            granted = ok;
+            if (why) detail = why.UTF8String;
+            done();
+        }];
+    });
+    if (!granted) {
+        return Result<void>::failure(makeError(
+            proto::ERROR_DEVICE_PERMISSION,
+            "the helper refused " + device_path + (detail.empty() ? "" : ": " + detail)));
+    }
+    return Result<void>::success();
 }
 
 } // namespace
@@ -1623,8 +1639,16 @@ Result<void> MacOSXpcBackend::probeDeviceAccess(const std::string& device_path) 
 }
 
 Result<void> MacOSXpcBackend::eject(const std::string& device_path) {
-    return doUnmountOrEject(*state_, device_path, /*eject_after=*/true,
-                             "eject", proto::ERROR_EJECT_FAILED);
+    auto result = doUnmountOrEject(*state_, device_path, /*eject_after=*/true,
+                                   "eject", proto::ERROR_EJECT_FAILED);
+    // The write is over: give the grant back now, not when it idles out.
+    if (NSXPCConnection* conn = state_->ensureConnection()) {
+        id<RpiImagerWriterProtocol> proxy =
+            [conn synchronousRemoteObjectProxyWithErrorHandler:^(NSError*) {}];
+        [proxy releaseDevice:[NSString stringWithUTF8String:device_path.c_str()]
+                       reply:^(BOOL) {}];
+    }
+    return result;
 }
 
 // ---------------------------------------------------------------------------

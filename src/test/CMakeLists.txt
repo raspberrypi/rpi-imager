@@ -389,13 +389,11 @@ if(APPLE)
     target_compile_options(mac_client_signature_test PRIVATE -fobjc-arc)
     rpi_discover_tests(mac_client_signature_test)
 
-    add_executable(mac_write_authorization_test
-        mac_write_authorization_test.mm
-        ${CMAKE_CURRENT_SOURCE_DIR}/../writer/server/mac/write_authorization.mm)
+    add_executable(mac_write_authorization_test mac_write_authorization_test.mm)
     target_include_directories(mac_write_authorization_test PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../writer/server/mac)
     target_link_libraries(mac_write_authorization_test PRIVATE Catch2::Catch2WithMain
-        "-framework Foundation" "-framework Security")
+        "-framework Foundation")
     target_compile_features(mac_write_authorization_test PRIVATE cxx_std_20)
     target_compile_options(mac_write_authorization_test PRIVATE -fobjc-arc)
     rpi_discover_tests(mac_write_authorization_test)

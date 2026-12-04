@@ -3,11 +3,11 @@
 //
 // The user's consent to each write. A signed client proves who wrote the
 // program, not who asked: any local process can run Imager's command line.
+// The client asks, with LocalAuthentication, and the helper holds it to the
+// answer: Authorization Services, which the helper could have checked
+// itself, offers no Touch ID.
 
 #pragma once
-
-#include <Foundation/Foundation.h>
-#include <Security/Security.h>
 
 #include <chrono>
 #include <map>
@@ -16,8 +16,6 @@
 #include <utility>
 
 namespace rpi_imager::writer {
-
-inline constexpr char kWriteDiskRight[] = "com.raspberrypi.rpi-imager.write-disk";
 
 // One write is several steps and must need only one prompt.
 inline constexpr std::chrono::seconds kGrantIdle{120};
@@ -55,6 +53,11 @@ public:
         }
     }
 
+    void revoke(const void* owner, const std::string& disk) {
+        std::lock_guard<std::mutex> lk(mutex_);
+        last_use_.erase({owner, disk});
+    }
+
     void forget(const void* owner) {
         std::lock_guard<std::mutex> lk(mutex_);
         for (auto it = last_use_.begin(); it != last_use_.end();) {
@@ -66,18 +69,5 @@ private:
     std::mutex mutex_;
     std::map<std::pair<const void*, std::string>, Clock::time_point> last_use_;
 };
-
-// The session's owner or an administrator authenticates every time, and no
-// other process can reuse the result.
-NSDictionary* writeDiskRightDefinition();
-
-bool isWriteDiskRight(NSDictionary* found);
-
-// Anyone may add a right, so one planted before installation is replaced;
-// false, with the reason, if it cannot be.
-bool ensureWriteDiskRight(std::string& why);
-
-// Prompts the user through the client's authorisation.
-OSStatus authenticateForDisk(NSData* external_form, const std::string& disk);
 
 } // namespace rpi_imager::writer
