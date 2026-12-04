@@ -280,6 +280,11 @@ QString CustomisationGenerator::resolveWifiPassphrase(const QVariantMap& setting
     return stripLineTerminators(settings.value(QStringLiteral("wifiPassword")).toString());
 }
 
+bool CustomisationGenerator::wifiWpa3Only(const QVariantMap& settings, const QString& passphrase) {
+    return settings.value(QStringLiteral("wifiMode")).toString() == QLatin1String("wpa3")
+           && !passphrase.isEmpty() && !isHexPsk(passphrase);
+}
+
 QByteArray CustomisationGenerator::yamlEscapeSsidOctets(const QByteArray& value)
 {
     // YAML's \xHH and \uHHHH escapes name code points, not bytes, so escaping
@@ -391,6 +396,7 @@ QByteArray CustomisationGenerator::generateSystemdScript(const QVariantMap& s, c
     const QString wifiCountry = s.value("recommendedWifiCountry").toString().trimmed();
 
     const QString wifiPassphrase = resolveWifiPassphrase(s, wifiConfigured);
+    const bool wpa3Only = wifiWpa3Only(s, wifiPassphrase);
     
     // Prepare SSH key arguments for imager_custom
     QStringList keyList;
@@ -552,6 +558,12 @@ QByteArray CustomisationGenerator::generateSystemdScript(const QVariantMap& s, c
             wlanCmd += shellQuote(QString::fromUtf8(ssidOctets)) + QStringLiteral(" ")
                      + passArg + QStringLiteral(" ") + shellQuote(wifiCountry);
             line(wlanCmd, script);
+            // set_wlan only writes key-mgmt=wpa-psk, which a WPA3-only network refuses.
+            if (wpa3Only) {
+                line(QStringLiteral("   sed -i 's/^key-mgmt=wpa-psk$/key-mgmt=sae/' "
+                                    "/etc/NetworkManager/system-connections/preconfigured.nmconnection"),
+                     script);
+            }
         }
         line(QStringLiteral("else"), script);
 
@@ -572,6 +584,10 @@ QByteArray CustomisationGenerator::generateSystemdScript(const QVariantMap& s, c
         wpaBody += "\n";
         if (wifiPassphrase.isEmpty()) {
             wpaBody += "\tkey_mgmt=NONE\n";
+        } else if (wpa3Only) {
+            wpaBody += "\tkey_mgmt=SAE\n";
+            wpaBody += "\tsae_password=\"" + wifiPassphrase.toUtf8() + "\"\n";
+            wpaBody += "\tieee80211w=2\n";
         } else {
             wpaBody += "\tkey_mgmt=WPA-PSK SAE\n";
             // A quoted passphrase runs to the last '"', so inner quotes are safe.
@@ -1086,6 +1102,12 @@ QByteArray CustomisationGenerator::generateCloudInitNetworkConfig(const QVariant
             // See: https://github.com/raspberrypi/rpi-imager/issues/1396
             push(QStringLiteral("          auth:"), netcfg);
             push(QStringLiteral("            key-management: none"), netcfg);
+        } else if (wifiWpa3Only(settings, wifiPassphrase)) {
+            // An explicit SAE auth block turns transition mode off.
+            push(QStringLiteral("          auth:"), netcfg);
+            push(QStringLiteral("            key-management: sae"), netcfg);
+            push(QStringLiteral("            password: \"") + yamlEscapeString(wifiPassphrase)
+                 + QStringLiteral("\""), netcfg);
         } else {
             // Use password shorthand at access-point level (not inside auth: block)
             // This makes netplan automatically enable WPA2/WPA3 transition mode with PMF optional
@@ -1226,9 +1248,10 @@ QByteArray CustomisationGenerator::generateRpiPreseedToml(const QVariantMap& s,
         if (!country.isEmpty()) {
             push(QStringLiteral("country = ") + tomlQuote(country), body);
         }
-        // key_mgmt is left implicit: rpi-preseed defaults to wpa-psk when a
-        // password is present and none otherwise, which matches the two modes
-        // (secure/open) the wizard can produce.
+        // Otherwise key_mgmt is left implicit: rpi-preseed defaults to wpa-psk
+        // with a password and none without.
+        if (wifiWpa3Only(s, wifiPassphrase))
+            push(QStringLiteral("key_mgmt = \"sae\""), body);
         push(QString(), body);
     }
 

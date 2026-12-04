@@ -202,6 +202,13 @@ private:
      */
     static QString resolveWifiPassphrase(const QVariantMap& settings, bool wifiConfigured);
 
+    /**
+     * @brief True when the network is WPA3-Personal only (wifiMode "wpa3").
+     *
+     * SAE has no raw-PSK form, so a 64-hex key keeps WPA2/WPA3.
+     */
+    static bool wifiWpa3Only(const QVariantMap& settings, const QString& passphrase);
+
     static QString yamlEscapeString(const QString& value);
 };
 

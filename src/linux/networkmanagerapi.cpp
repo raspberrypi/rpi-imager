@@ -4,6 +4,7 @@
  */
 
 #include "networkmanagerapi.h"
+#include "wlan_security.h"
 #include <QDebug>
 #include <QNetworkInterface>
 #include <unistd.h>
@@ -147,6 +148,55 @@ QByteArray NetworkManagerApi::getPSKForSSID(const QByteArray &ssid)
         return getPSK();
     }
     return QByteArray();
+}
+
+unsigned NetworkManagerApi::getAkmsForSSID(const QByteArray &ssid)
+{
+    unsigned akms = 0;
+#ifndef QT_NO_DBUS
+    // NM80211ApSecurityFlags and NM80211ApFlags.
+    constexpr uint KeyMgmtPsk = 0x100, KeyMgmt8021x = 0x200, KeyMgmtSae = 0x400,
+                   KeyMgmtOwe = 0x800, KeyMgmtOweTm = 0x1000, KeyMgmtSuiteB = 0x2000;
+    constexpr uint ApPrivacy = 0x1;
+    constexpr uint DeviceTypeWifi = 2;
+    const QString service = QStringLiteral("org.freedesktop.NetworkManager");
+    QDBusConnection bus = QDBusConnection::systemBus();
+
+    QDBusInterface nm(service, QStringLiteral("/org/freedesktop/NetworkManager"), service, bus);
+    if (!nm.isValid() || ssid.isEmpty())
+        return 0;
+    QDBusReply<QList<QDBusObjectPath>> devices = nm.call(QStringLiteral("GetDevices"));
+    if (!devices.isValid())
+        return 0;
+
+    for (const QDBusObjectPath &dev : devices.value()) {
+        QDBusInterface device(service, dev.path(), service + QStringLiteral(".Device"), bus);
+        if (device.property("DeviceType").toUInt() != DeviceTypeWifi)
+            continue;
+        QDBusInterface wireless(service, dev.path(), service + QStringLiteral(".Device.Wireless"), bus);
+        QDBusReply<QList<QDBusObjectPath>> aps = wireless.call(QStringLiteral("GetAllAccessPoints"));
+        if (!aps.isValid())
+            continue;
+        for (const QDBusObjectPath &apPath : aps.value()) {
+            QDBusInterface ap(service, apPath.path(), service + QStringLiteral(".AccessPoint"), bus);
+            if (ap.property("Ssid").toByteArray() != ssid)
+                continue;
+            const uint sec = ap.property("WpaFlags").toUInt() | ap.property("RsnFlags").toUInt();
+            if (sec & KeyMgmtPsk)
+                akms |= rpi_wlan::AkmPsk;
+            if (sec & KeyMgmtSae)
+                akms |= rpi_wlan::AkmSae;
+            if (sec & (KeyMgmt8021x | KeyMgmtOwe | KeyMgmtOweTm | KeyMgmtSuiteB))
+                akms |= rpi_wlan::AkmOther;
+            if (sec == 0)
+                akms |= (ap.property("Flags").toUInt() & ApPrivacy) ? rpi_wlan::AkmOther
+                                                                    : rpi_wlan::AkmOpen;
+        }
+    }
+#else
+    Q_UNUSED(ssid);
+#endif
+    return akms;
 }
 
 WlanCredentials *WlanCredentials::_instance = NULL;
