@@ -34,6 +34,13 @@ namespace PlatformQuirks {
     bool canReadFile(const QString &path);
 
     /**
+     * Whether a USB device with these IDs is connected but has no driver
+     * bound. Asked of the OS, not libusb: on Windows libusb need not report
+     * a driverless device, and then no open fails to say why.
+     */
+    bool isUsbDeviceWithoutDriver(quint16 vendorId, quint16 productId);
+
+    /**
      * Apply platform-specific quirks and workarounds.
      * This function should be called early in main() before Qt initialization.
      */

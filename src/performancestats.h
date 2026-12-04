@@ -120,7 +120,17 @@ public:
         RpibootFastbootWait,     // Polling for fastboot device to appear
         FastbootDeviceOpen,      // Opening fastboot USB device
 
-        _Count                 // Sentinel for array sizing
+        // Privileged-helper telemetry (§7a). Aggregates helper-side timing
+        // returned by closeSession - per-write pwrite latency, fsync time,
+        // prepareDevice time, hashDevice time. Emitted once per session.
+        HelperSessionSummary,
+
+        // Starting the privileged helper on first use: the system's
+        // elevation sequence and the helper's own start-up, split in the
+        // metadata. Taken out of whichever drive step started it.
+        HelperLaunch,
+
+        _Count                // Sentinel for array sizing
     };
     Q_ENUM(EventType)
 

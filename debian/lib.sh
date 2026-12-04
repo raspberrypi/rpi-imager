@@ -52,7 +52,7 @@ fi
 QT_BUILD=${QT_BUILD:-auto}
 
 # bookworm (glibc 2.36) is the baseline for all arches: modern enough for Qt
-# 6.11 / liburing 2.2+ yet old enough that the resulting AppImages/.debs stay
+# 6.12 / liburing 2.2+ yet old enough that the resulting AppImages/.debs stay
 # portable to current Debian/Ubuntu/Raspberry Pi OS releases.
 CHROOT_DIST=${CHROOT_DIST:-bookworm}
 # Chroot name suffix (dir: <dist>-<arch>-<suffix>, e.g. bookworm-arm64-rpi-imager).
@@ -135,6 +135,21 @@ deb_to_image_arch() {
 		armhf) printf '%s\n' armhf ;;
 		*) printf '%s\n' "$1" ;;
 	esac
+}
+
+image_to_deb_arch() {
+	case "$1" in
+		x86_64) printf '%s\n' amd64 ;;
+		aarch64) printf '%s\n' arm64 ;;
+		*) printf '%s\n' "$1" ;;
+	esac
+}
+
+# Release asset name: imager_2.0.12_amd64.AppImage, imager-cli_… for the CLI.
+# One pattern with the .exe and .dmg, which have no arch or variant to carry.
+# $1 asset prefix (imager, imager-cli), $2 git describe output, $3 image arch
+appimage_release_name() {
+	printf '%s_%s_%s.AppImage\n' "$1" "${2#v}" "$(image_to_deb_arch "$3")"
 }
 
 # Normalise kernel uname values on 32-bit Raspberry Pi OS to Debian armhf.
@@ -730,11 +745,144 @@ deploy_lib_search_dirs() {
 	printf '%s /usr/lib /lib\n' "$_dirs"
 }
 
+# Puts our zlib and zstd (RPI_IMAGER_SHARED_COMPRESSION_LIBS) into a package
+# tree, over any build-root namesake a deploy step copied in first.
+# $1 CMake build directory, $2 prefix that holds lib/
+install_own_shared_libs() {
+	cmake --install "$1" --component rpi_imager_shared_libs --prefix "$2"
+}
+
 appimage_deploy_lib_closure() {
 	_appdir=$1
 	echo "Bundling library closure (triplet: $(appimage_multiarch_triplet || echo unknown))..."
 	deploy_lib_closure_core "$_appdir/usr/lib" appimage_list_elf_objects \
 		"$_appdir" appimage_lib_excluded "$(deploy_lib_search_dirs "${2:-}")"
+}
+
+# Debian package owning a library file. Tries the /usr-merged spelling too,
+# since dpkg records whichever path the package shipped.
+sbom_dpkg_owner() {
+	command -v dpkg >/dev/null 2>&1 || return 1
+	_so=$(readlink -f "$1" 2>/dev/null || printf '%s' "$1")
+	case "$_so" in
+	/usr/*) _so_alt=${_so#/usr} ;;
+	*) _so_alt=/usr$_so ;;
+	esac
+	for _so_c in "$_so" "$_so_alt"; do
+		_so_o=$(dpkg -S "$_so_c" 2>/dev/null | grep -v '^diversion' | head -n 1)
+		[ -n "$_so_o" ] || continue
+		_so_o=${_so_o%%: /*}
+		printf '%s\n' "${_so_o%%,*}"
+		return 0
+	done
+	return 1
+}
+
+# Bundled-library manifest for src/cmake/GenerateSbom.cmake: for each shared
+# object under $1, its path and, where dpkg can place the same soname on this
+# system, the package, version, supplier and purl, tab-separated. Qt's files
+# are left for the generator to classify.
+sbom_bundled_manifest() {
+	_sm_root=$1
+	_sm_own=${2:-}
+	_sm_dirs=$(deploy_lib_search_dirs "")
+	_sm_distro=$([ -r /etc/os-release ] && . /etc/os-release; printf '%s' "${ID:-debian}")
+	_sm_supplier=$([ -r /etc/os-release ] && . /etc/os-release; printf '%s' "${NAME:-}")
+	# Scanners pick the distro's security data from the purl's distro
+	# qualifier, as src/cmake/sbom.cmake writes it for linked libraries.
+	_sm_release=$([ -r /etc/os-release ] && . /etc/os-release; printf '%s' "${VERSION_ID:-}")
+	_sm_arch=$(dpkg --print-architecture 2>/dev/null || true)
+	(cd "$_sm_root" && find . -type f \( -name '*.so' -o -name '*.so.*' \)) |
+		sed 's|^\./||' | LC_ALL=C sort |
+		while IFS= read -r _sm_rel; do
+			_sm_base=${_sm_rel##*/}
+			_sm_pkg=""
+			# Ours, not the build root's file of the same name.
+			if [ -n "$_sm_own" ] && [ -f "$_sm_own" ]; then
+				_sm_line=$(awk -F '\t' -v b="$_sm_base" \
+					'$1 == b { sub(/^[^\t]*\t/, ""); print; exit }' "$_sm_own")
+				if [ -n "$_sm_line" ]; then
+					printf '%s\t%s\n' "$_sm_rel" "$_sm_line"
+					continue
+				fi
+			fi
+			case "$_sm_rel" in
+			*plugins/*|*qml/*|*/libQt6*|libQt6*) ;;
+			*)
+				for _sm_d in $_sm_dirs; do
+					[ -e "$_sm_d/$_sm_base" ] || continue
+					_sm_pkg=$(sbom_dpkg_owner "$_sm_d/$_sm_base") && break
+				done
+				;;
+			esac
+			if [ -z "$_sm_pkg" ]; then
+				printf '%s\t\t\t\t\t\n' "$_sm_rel"
+				continue
+			fi
+			# The owner's own arch, not this system's: they differ when
+			# cross-building against multiarch libraries.
+			_sm_parch=$_sm_arch
+			_sm_query=$_sm_pkg
+			case "$_sm_pkg" in
+			*:*) _sm_parch=${_sm_pkg#*:}; _sm_pkg=${_sm_pkg%%:*} ;;
+			esac
+			# shellcheck disable=SC2016
+			_sm_ver=$(dpkg-query -W -f='${Version}' "$_sm_query" 2>/dev/null | head -n 1)
+			_sm_purl="pkg:deb/$_sm_distro/$_sm_pkg@$(printf '%s' "$_sm_ver" |
+				sed 's/%/%25/g; s/:/%3A/g; s/+/%2B/g')"
+			_sm_q=""
+			[ -n "$_sm_parch" ] && _sm_q="arch=$_sm_parch"
+			[ -n "$_sm_release" ] && _sm_q="${_sm_q:+$_sm_q&}distro=$_sm_distro-$_sm_release"
+			[ -n "$_sm_q" ] && _sm_purl="$_sm_purl?$_sm_q"
+			printf '%s\t%s\t%s\t%s\t%s\t\n' "$_sm_rel" "$_sm_pkg" "$_sm_ver" \
+				"$_sm_supplier" "$_sm_purl"
+		done
+}
+
+# Regenerate the SBOM for a staged package tree so that it also lists what
+# the tree bundles and hashes its files: call it once the tree is final.
+# $1 package root, $2 CMake build directory, $3 SBOM directory under the root,
+# $4 optional file of extra manifest lines (e.g. fonts)
+sbom_package_tree() {
+	_sp_root=$1
+	_sp_build=$2
+	_sp_out=$3
+	_sp_inputs="$_sp_build/sbom/sbom-inputs.cmake"
+	if [ ! -f "$_sp_inputs" ]; then
+		echo "Error: $_sp_inputs missing; the build did not configure the SBOM" >&2
+		return 1
+	fi
+	_sp_manifest="$_sp_build/sbom/bundled.tsv"
+	sbom_bundled_manifest "$_sp_root" "$_sp_build/sbom/own-shared-libs.tsv" > "$_sp_manifest"
+	if [ -n "${4:-}" ]; then
+		cat "$4" >> "$_sp_manifest"
+	fi
+	cmake -DSBOM_INPUTS="$_sp_inputs" \
+		-DSBOM_OUTPUT_DIR="$_sp_out" \
+		-DSBOM_SCAN_ROOT= -DSBOM_SCAN_DIRS= -DSBOM_COPY_DIRS= \
+		-DSBOM_BUNDLE_MANIFEST="$_sp_manifest" \
+		-DSBOM_HASH_ROOT="$_sp_root" -DSBOM_HASH_EXCLUDE= \
+		-DSBOM_LIFECYCLE=post-build \
+		-P "$TOP/src/cmake/GenerateSbom.cmake"
+}
+
+# Write the SBOM beside the artefact $3, named after it, hashing the artefact
+# and the package tree $1 it was made from. Uses sbom_package_tree's manifest.
+# $1 package root, $2 CMake build directory, $3 artefact
+sbom_publish_beside() {
+	_pb_manifest="$2/sbom/bundled.tsv"
+	if [ ! -f "$_pb_manifest" ]; then
+		echo "Error: $_pb_manifest missing; run sbom_package_tree first" >&2
+		return 1
+	fi
+	cmake -DSBOM_INPUTS="$2/sbom/sbom-inputs.cmake" \
+		-DSBOM_OUTPUT_DIR="$(dirname "$3")" \
+		-DSBOM_ARTEFACT="$3" \
+		-DSBOM_SCAN_ROOT= -DSBOM_SCAN_DIRS= -DSBOM_COPY_DIRS= \
+		-DSBOM_BUNDLE_MANIFEST="$_pb_manifest" \
+		-DSBOM_HASH_ROOT="$1" -DSBOM_HASH_EXCLUDE= \
+		-DSBOM_LIFECYCLE=post-build \
+		-P "$TOP/src/cmake/GenerateSbom.cmake"
 }
 
 # Complete the closure of the vendored /opt tree.
@@ -848,8 +996,15 @@ prune_qml_to_imports() {
 		rm -f "$_libdir/libQt6$_lib.so"*
 	done
 
+	# Qt.labs.folderlistmodel is the only labs module imported. Nothing
+	# imports QtQuick.Dialogs: ImFileDialog is the non-native file dialog.
+	for _labs in "$_qmldir"/Qt/labs/*; do
+		[ "${_labs##*/}" = folderlistmodel ] || rm -rf "$_labs"
+	done
+	rm -rf "$_qmldir/QtQuick/Dialogs"
+
 	# Development-only tooling and test modules.
-	rm -rf "$_qmldir/QtTest"*
+	rm -rf "$_qmldir/QtTest"* "$_qmldir/Qt/test"
 	rm -rf "$_qmldir/QtQuick/tooling"
 	[ -n "$_plugindir" ] && rm -rf "$_plugindir/qmltooling"
 
@@ -857,7 +1012,33 @@ prune_qml_to_imports() {
 	rm -f "$_libdir/libQt6Widgets.so"*
 	rm -f "$_libdir"/libQt*Widgets.so*
 
+	prune_unreferenced_qt_libs "$(dirname "$_libdir")/bin" "$_libdir" "$_plugindir" "$_qmldir"
 	return 0
+}
+
+# Remove Qt libraries nothing left in the tree names in DT_NEEDED, until none
+# remain. The AppImage path copies libQt6*.so* wholesale and every pruned
+# module orphans its own; Qt dlopens only plugins, which name their libraries.
+# $1 bin dir, $2 lib dir, $3.. further dirs to scan
+prune_unreferenced_qt_libs() {
+	_pu_lib=$2
+	while :; do
+		_pu_needed=$(find "$@" -type f \( -name '*.so*' -o -perm -u+x \) 2>/dev/null |
+			xargs -r readelf -d 2>/dev/null |
+			sed -n 's/.*(NEEDED)[^[]*\[\([^]]*\)\].*/\1/p' | sort -u)
+		_pu_removed=0
+		for _pu_f in "$_pu_lib"/libQt6*.so.*; do
+			[ -f "$_pu_f" ] && [ ! -L "$_pu_f" ] || continue
+			_pu_so=$(readelf -d "$_pu_f" 2>/dev/null |
+				sed -n 's/.*(SONAME)[^[]*\[\([^]]*\)\].*/\1/p')
+			[ -n "$_pu_so" ] || continue
+			printf '%s\n' "$_pu_needed" | grep -qxF "$_pu_so" && continue
+			rm -f "$_pu_lib/${_pu_so%%.so*}.so"*
+			echo "  pruned unreferenced $_pu_so"
+			_pu_removed=1
+		done
+		[ "$_pu_removed" -eq 0 ] && break
+	done
 }
 
 # Drop unversioned *.so development symlinks copied in from the build system.

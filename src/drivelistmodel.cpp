@@ -37,6 +37,8 @@ DriveListModel::DriveListModel(QObject *parent)
     // Forward performance event signal
     connect(&_thread, &DriveListModelPollThread::eventDriveListPoll,
             this, &DriveListModel::eventDriveListPoll);
+    connect(&_thread, &DriveListModelPollThread::usbBootDeviceWithoutDriver,
+            this, &DriveListModel::usbBootDeviceWithoutDriver);
 }
 
 int DriveListModel::rowCount(const QModelIndex &parent) const
