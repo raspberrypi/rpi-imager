@@ -21,6 +21,9 @@
 #include <map>
 #include <optional>
 #include "drivelist.h"
+#ifdef Q_OS_LINUX
+#include "../linux/zram_backing.h"
+#endif
 
 #include <catch2/catch_test_macros.hpp>
 #include <set>
@@ -36,6 +39,8 @@ std::vector<DeviceDescriptor> parseLinuxBlockDevices(const std::string& jsonOutp
 std::vector<DeviceDescriptor> parseLinuxBlockDevices(const std::string& jsonOutput,
                                                      const std::map<std::string, std::string>& mmcTypes,
                                                      bool embeddedMode = false);
+std::vector<DeviceDescriptor> parseLinuxBlockDevicesWithZramBacking(
+    const std::string& jsonOutput, const std::vector<std::string>& zramBacking);
 std::vector<DeviceDescriptor> devicesWhenLsblkCannotBeRun(bool embeddedMode = false);
 std::optional<QByteArray> runLsblk();
 #endif
@@ -1014,6 +1019,53 @@ TEST_CASE("A size that cannot be used reads as unknown, not as rubbish",
         oneDeviceWithSize("-1"), false);
     REQUIRE(negative.size() == 1);
     CHECK(negative[0].size == 0);
+}
+
+
+TEST_CASE("The device zram swaps out to is never offered", "[drivelist][linux]")
+{
+    // Raspberry Pi OS Trixie, as lsblk reports rpi-swap's loop device.
+    const std::string json = R"({
+        "blockdevices": [{
+            "kname": "/dev/loop0", "type": "loop", "subsystems": "block",
+            "ro": false, "rm": false, "hotplug": false, "size": "2147483648",
+            "phy-sec": 512, "log-sec": 512, "label": "origin:rpi-swap",
+            "vendor": null, "model": null, "mountpoint": null
+        },{
+            "kname": "/dev/loop1", "type": "loop", "subsystems": "block",
+            "ro": false, "rm": false, "hotplug": false, "size": "4294967296",
+            "phy-sec": 512, "log-sec": 512, "label": null,
+            "vendor": null, "model": null, "mountpoint": null
+        }]
+    })";
+
+    const auto all = Drivelist::testing::parseLinuxBlockDevicesWithZramBacking(json, {});
+    REQUIRE(all.size() == 2);
+
+    const auto shown = Drivelist::testing::parseLinuxBlockDevicesWithZramBacking(json, {"/dev/loop0"});
+    REQUIRE(shown.size() == 1);
+    CHECK(shown[0].device == "/dev/loop1");
+}
+
+TEST_CASE("zram's backing devices are read from sysfs", "[drivelist][linux]")
+{
+    QTemporaryDir sys;
+    REQUIRE(sys.isValid());
+    const auto put = [&sys](const QString& zram, const QByteArray& text) {
+        REQUIRE(QDir(sys.path()).mkpath(zram));
+        QFile f(sys.path() + "/" + zram + "/backing_dev");
+        REQUIRE(f.open(QIODevice::WriteOnly));
+        f.write(text);
+    };
+    put("zram0", "/dev/loop0\n");
+    put("zram1", "none\n");
+    put("loop7", "/dev/sda\n");
+    REQUIRE(QDir(sys.path()).mkpath("zram2"));
+
+    const auto found = rpi_imager::linux_zram::backingDevices(sys.path().toStdString());
+    REQUIRE(found.size() == 1);
+    CHECK(found[0] == "/dev/loop0");
+    CHECK(rpi_imager::linux_zram::backingDevices(sys.path().toStdString() + "/absent").empty());
 }
 
 #endif // Q_OS_LINUX

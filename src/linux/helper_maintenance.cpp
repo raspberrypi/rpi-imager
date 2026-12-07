@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Raspberry Pi Ltd
 
 #include "helper_maintenance.h"
+#include "zram_backing.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -244,6 +245,12 @@ std::string systemDiskReason(const std::string& block_device) {
         std::string name;
         if (is >> name && contains(devs, blockRdev(unescapeOctal(name)))) {
             return "used as swap";
+        }
+    }
+
+    for (const std::string& backing : linux_zram::backingDevices()) {
+        if (contains(devs, blockRdev(backing))) {
+            return "backs zram swap";
         }
     }
 
