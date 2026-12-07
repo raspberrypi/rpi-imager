@@ -28,6 +28,7 @@ TestCase {
         id: fakeContainer
         property var customizationSettings: ({})
         property string selectedOsName: ""
+        property string selectedOsId: ""
         property string networkInfoText: ""
         property bool customizationSupported: true
         property bool ccRpiAvailable: false

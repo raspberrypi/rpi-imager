@@ -32,6 +32,7 @@ TestCase {
         id: fakeContainer
         property var customizationSettings: ({})
         property string selectedOsName: ""
+        property string selectedOsId: ""
         property string networkInfoText: ""
         property bool customizationSupported: true
         property bool ccRpiAvailable: false
@@ -514,21 +515,20 @@ TestCase {
            + fakeContainer.selectedOsName)
     }
 
-    function test_a_custom_image_clears_the_customisation_it_cannot_carry() {
-        // Same rule as the native path, and worth pinning on this one too:
-        // the two routes into the custom-image handler are separate pieces
-        // of wiring and only one of them was covered.
-        fakeContainer.wifiConfigured = true
-        fakeContainer.userConfigured = true
-        fakeContainer.sshEnabled = true
+    function test_a_custom_image_is_recorded_as_one_that_cannot_be_customised() {
+        // The container drops what was staged when an image cannot carry
+        // it (tst_wizard_navigation); this route has to tell it so.
+        fakeContainer.customizationSupported = true
+        fakeContainer.piConnectAvailable = true
 
         step.customImageFileDialog.selectedFile = __qmlModuleRoot + "Style.qml"
         step.customImageFileDialog.accepted()
 
-        tryVerify(function () { return !fakeContainer.wifiConfigured }, 3000,
-                  "the wireless setting went with the image change")
-        verify(!fakeContainer.userConfigured)
-        verify(!fakeContainer.sshEnabled)
+        tryVerify(function () { return !fakeContainer.customizationSupported }, 3000,
+                  "the image is recorded as not customisable")
+        verify(!fakeContainer.piConnectAvailable, "and inherits nothing from the last one")
+        verify(fakeContainer.selectedOsId.indexOf("Style.qml") >= 0,
+               "under the file it is, not only its name")
     }
 
 
