@@ -27,8 +27,6 @@ TestCase {
         property string selectedOsName: "Vendor OS"
         property bool eulaAccepted: false
         property int stepStorageSelection: 3
-        property int invalidatedFrom: -1
-        function invalidateStepsFrom(n) { invalidatedFrom = n }
     }
 
     Component {
@@ -45,7 +43,6 @@ TestCase {
     function init() {
         ImageWriterSingleton.setSrc("")
         fakeContainer.eulaAccepted = false
-        fakeContainer.invalidatedFrom = -1
         step = stepComponent.createObject(testCase)
         verify(step, "the step was created")
         waitForRendering(step)
@@ -96,8 +93,6 @@ TestCase {
 
         verify(!step.nextButtonEnabled)
         verify(!fakeContainer.eulaAccepted)
-        compare(fakeContainer.invalidatedFrom, fakeContainer.stepStorageSelection,
-                "and the steps reached on the strength of it")
     }
 
     function test_a_licence_accepted_before_is_shown_accepted() {

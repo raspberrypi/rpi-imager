@@ -101,8 +101,7 @@ TestCase {
     function init() {
         // Every step reachable, as it would be for someone who has been
         // through the wizard and is going back over it.
-        for (let i = wiz.stepDeviceSelection; i <= wiz.stepDone; i++)
-            wiz.markStepPermissible(i)
+        wiz.furthestStep = wiz.stepDone
         wiz.customizationSupported = true
         wiz.selectedDeviceName = "Raspberry Pi 5"
         wiz.selectedOsName = "Raspberry Pi OS (64-bit)"

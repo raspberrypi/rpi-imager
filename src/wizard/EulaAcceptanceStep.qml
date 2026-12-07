@@ -59,13 +59,10 @@ WizardStepBase {
         ImageWriterSingleton.announceToScreenReader(reason)
     }
 
-    // Withdrawing acceptance also withdraws the steps reached on the
-    // strength of it, so the sidebar cannot be used to walk past it.
+    // The container will not let the sidebar past a licence not accepted.
     function recordAcceptance(accepted) {
         ImageWriterSingleton.setEulaAccepted(accepted)
         wizardContainer.eulaAccepted = accepted
-        if (!accepted)
-            wizardContainer.invalidateStepsFrom(wizardContainer.stepStorageSelection)
     }
 
     Connections {

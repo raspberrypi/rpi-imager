@@ -740,10 +740,10 @@ ApplicationWindow {
 
     // Called from C++ when selected device is removed
     function onSelectedDeviceRemoved() {
-        if (wizardContainer) {
-            wizardContainer.selectedStorageName = "";
-        }
-        ImageWriterSingleton.setDst("");
+        if (wizardContainer)
+            wizardContainer.clearStorage();
+        else
+            ImageWriterSingleton.setDst("");
 
         // If we are past storage selection, navigate back there
         if (wizardContainer && wizardContainer.currentStep > wizardContainer.stepStorageSelection) {
@@ -756,11 +756,10 @@ ApplicationWindow {
 
     // Called from C++ when a write was cancelled because the storage device was removed
     function onWriteCancelledDueToDeviceRemoval() {
-        if (wizardContainer) {
-            wizardContainer.selectedStorageName = "";
-        }
-        // Clear backend dst reference
-        ImageWriterSingleton.setDst("");
+        if (wizardContainer)
+            wizardContainer.clearStorage();
+        else
+            ImageWriterSingleton.setDst("");
         // Navigate back to storage selection for safety
         if (wizardContainer)
             wizardContainer.jumpToStep(wizardContainer.stepStorageSelection);

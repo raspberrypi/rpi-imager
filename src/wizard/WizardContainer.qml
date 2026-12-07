@@ -32,9 +32,8 @@ Item {
     property int currentStep: 0
     readonly property int totalSteps: 14
     
-    // Track which steps have been made permissible/unlocked for navigation
-    // Each bit represents a step: bit 0 = Device, bit 1 = OS, etc.
-    property int permissibleStepsBitmap: 1  // Start with Device step (bit 0) always permissible
+    // The furthest step walked to; the sidebar jumps no further forward.
+    property int furthestStep: 0
     
     // Track writing state — derived from the C++ state machine
     readonly property bool isWriting: {
@@ -51,10 +50,9 @@ Item {
     property string selectedDeviceName: ""
     property string selectedOsName: ""
     property string selectedStorageName: ""
-    
-    // Track previous selections to detect changes
-    property string previousDeviceName: ""
-    property string previousOsName: ""
+    // Two images, or two drives, can share a name.
+    property string selectedOsId: ""
+    property string selectedStorageDevice: ""
 
     property bool supportsSerialConsoleOnly: false
     property bool supportsUsbGadget: false
@@ -314,122 +312,139 @@ Item {
     }
 
     function getCustomizationSubstepLabels() {
-        // Only return labels if customization is supported
-        if (!customizationSupported) {
-            return []
-        }
-        
-        var labels = [qsTr("Hostname"), qsTr("Localisation"), qsTr("User"), qsTr("Wi‑Fi"), qsTr("Remote access")]
-        if (secureBootAvailable) {
-            labels.push(qsTr("Secure Boot"))
-        }
-        if (piConnectAvailable) {
-            labels.push(qsTr("Raspberry Pi Connect"))
-        }
-        if (ccRpiAvailable && ifAndFeaturesAvailable) {
-            labels.push(qsTr("Interfaces & Features"))
-        }
-
-        return labels
+        return offeredCustomisationSteps().map(function(entry) { return entry.label })
     }
 
     function isCustomizationSubstepConfigured(subIndex) {
-        // Map the display index to the actual step based on what's available
-        var labels = getCustomizationSubstepLabels()
-        if (subIndex >= labels.length) return false
-        
-        var stepLabel = labels[subIndex]
-        if (stepLabel === qsTr("Hostname")) return hostnameConfigured
-        if (stepLabel === qsTr("Localisation")) return localeConfigured
-        if (stepLabel === qsTr("User")) return userConfigured
-        if (stepLabel === qsTr("Wi‑Fi")) return wifiConfigured
-        if (stepLabel === qsTr("Remote access")) return sshEnabled
-        if (stepLabel === qsTr("Secure Boot")) return secureBootEnabled
-        if (stepLabel === qsTr("Raspberry Pi Connect")) return piConnectEnabled
-        if (stepLabel === qsTr("Interfaces & Features")) return (ifI2cEnabled || ifSpiEnabled || if1WireEnabled || (ifSerial !== "" && ifSerial !== "Disabled") || featUsbGadgetEnabled)
-        
-        return false
+        var entry = offeredCustomisationSteps()[subIndex]
+        if (!entry)
+            return false
+        if (entry.step === stepIfAndFeatures)
+            return ifI2cEnabled || ifSpiEnabled || if1WireEnabled || (ifSerial !== "" && ifSerial !== "Disabled") || featUsbGadgetEnabled
+        return root[entry.flag]
     }
 
-    // Helper functions for managing permissible steps bitmap
-    function markStepPermissible(stepIndex) {
-        var bit = 1 << stepIndex
-        permissibleStepsBitmap |= bit
-    }
-    
-    function isStepPermissible(stepIndex) {
-        var bit = 1 << stepIndex
-        return (permissibleStepsBitmap & bit) !== 0
-    }
-    
-    function invalidateStepsFrom(fromStepIndex) {
-        // Clear all bits from the specified step onwards
-        var mask = (1 << fromStepIndex) - 1  // Keep only bits before fromStepIndex
-        permissibleStepsBitmap &= mask
-    }
-    
-    function invalidateDeviceDependentSteps() {
-        // When device changes, invalidate all steps after device selection
-        invalidateStepsFrom(stepOSSelection)
-        
-        // Clear device-dependent state
-        selectedOsName = ""
-        selectedStorageName = ""
-        customizationSupported = true  // Reset to default
-        
-        // Clear all customization flags
-        hostnameConfigured = false
-        localeConfigured = false
-        userConfigured = false
-        wifiConfigured = false
-        sshEnabled = false
-        secureBootEnabled = false
-        piConnectEnabled = false
-        piConnectAvailable = false
-        secureBootAvailable = false
-        eulaRequired = false
-        eulaAccepted = false
-        ccRpiAvailable = false
-        ifI2cEnabled = false
-        ifSpiEnabled = false
-        if1WireEnabled = false
-        ifSerial = ""
-        featUsbGadgetEnabled = false
-    }
-    
-    function invalidateOSDependentSteps() {
-        // When OS changes, invalidate its licence, storage and later steps
-        invalidateStepsFrom(stepEulaAcceptance)
-        
-        // Clear OS-dependent state
-        selectedStorageName = ""
-        
-        // Clear customization flags since they depend on the specific OS
-        // The OS selection logic will set customizationSupported appropriately
-        // and clear these again if needed, but we clear them proactively here
-        hostnameConfigured = false
-        localeConfigured = false
-        userConfigured = false
-        wifiConfigured = false
-        sshEnabled = false
-        piConnectEnabled = false
-        
-        // Reset OS capability flags - these will be set correctly by OS selection
-        piConnectAvailable = false
-        secureBootAvailable = false
-        passwordlessSudoAvailable = false
-        userRequired = false
-        eulaRequired = false
-        eulaAccepted = false
-        ccRpiAvailable = false
-        ifI2cEnabled = false
-        ifSpiEnabled = false
-        if1WireEnabled = false
-        ifSerial = ""
-        featUsbGadgetEnabled = false
+    // Session state by what it depends on, with defaults. Every reset goes
+    // through resetScopes(), so this is all that can be forgotten.
+    readonly property var scopeDefaults: ({
+        device: {
+            selectedDeviceName: "",
+            supportsSerialConsoleOnly: false,
+            supportsUsbGadget: false
+        },
+        os: {
+            selectedOsId: "",
+            selectedOsName: "",
+            customizationSupported: true,
+            piConnectAvailable: false,
+            secureBootAvailable: false,
+            passwordlessSudoAvailable: false,
+            userRequired: false,
+            eulaRequired: false,
+            eulaAccepted: false,
+            ccRpiAvailable: false,
+            ifAndFeaturesAvailable: false
+        },
+        storage: {
+            selectedStorageDevice: "",
+            selectedStorageName: "",
+            targetIsFastboot: false
+        },
+        customisation: {
+            hostnameConfigured: false,
+            localeConfigured: false,
+            userConfigured: false,
+            wifiConfigured: false,
+            sshEnabled: false,
+            secureBootEnabled: false,
+            piConnectEnabled: false,
+            ifI2cEnabled: false,
+            ifSpiEnabled: false,
+            if1WireEnabled: false,
+            ifSerial: "",
+            featUsbGadgetEnabled: false
+        }
+    })
+
+    function resetScopes(names) {
+        for (var i = 0; i < names.length; i++) {
+            var defaults = scopeDefaults[names[i]]
+            for (var key in defaults)
+                root[key] = defaults[key]
+            // The writer holds its own copy.
+            if (names[i] === "os")
+                ImageWriterSingleton.setSrc("")
+            else if (names[i] === "storage")
+                ImageWriterSingleton.setDst("", 0)
+        }
     }
 
-    // Map sidebar index back to the first wizard step in that group
+    function clearStorage() {
+        resetScopes(["storage"])
+    }
+
+    // A first choice is not a change, and a handler is not told the old value.
+    property var lastChoice: ({ device: "", os: "" })
+
+    function noteChoice(kind, now, step, downstream) {
+        var before = lastChoice[kind]
+        lastChoice[kind] = now
+        if (before !== "" && before !== now) {
+            furthestStep = Math.min(furthestStep, step)
+            resetScopes(downstream)
+        }
+    }
+
+    function isStepOffered(step) {
+        switch (step) {
+        case stepDeviceSelection: return hasNetworkConnectivity
+        case stepEulaAcceptance: return eulaRequired
+        case stepSecureBootCustomization: return customizationSupported && secureBootAvailable
+        case stepPiConnectCustomization: return customizationSupported && piConnectAvailable
+        case stepIfAndFeatures: return customizationSupported && ccRpiAvailable && ifAndFeaturesAvailable
+        }
+        if (step >= firstCustomizationStep && step < stepWriting)
+            return customizationSupported
+        return step >= 0 && step < totalSteps
+    }
+
+    function prerequisitesMet(step) {
+        if (step > stepDeviceSelection && hasNetworkConnectivity && selectedDeviceName === "")
+            return false
+        if (step > stepOSSelection && selectedOsName === "")
+            return false
+        if (step > stepEulaAcceptance && eulaRequired && !eulaAccepted)
+            return false
+        if (step > stepStorageSelection && selectedStorageName === "")
+            return false
+        return true
+    }
+
+    // For the sidebar. Forward stops short of Writing: only Next stages the
+    // customisation it writes.
+    function isStepReachable(step) {
+        if (!isStepOffered(step))
+            return false
+        if (step <= currentStep)
+            return true
+        return step <= furthestStep && step < stepWriting && prerequisitesMet(step)
+    }
+
+    readonly property var customisationSteps: [
+        { step: stepHostnameCustomization, label: qsTr("Hostname"), flag: "hostnameConfigured" },
+        { step: stepLocaleCustomization, label: qsTr("Localisation"), flag: "localeConfigured" },
+        { step: stepUserCustomization, label: qsTr("User"), flag: "userConfigured" },
+        { step: stepWifiCustomization, label: qsTr("Wi‑Fi"), flag: "wifiConfigured" },
+        { step: stepRemoteAccess, label: qsTr("Remote access"), flag: "sshEnabled" },
+        { step: stepSecureBootCustomization, label: qsTr("Secure Boot"), flag: "secureBootEnabled" },
+        { step: stepPiConnectCustomization, label: qsTr("Raspberry Pi Connect"), flag: "piConnectEnabled" },
+        { step: stepIfAndFeatures, label: qsTr("Interfaces & Features"), flag: "" }
+    ]
+
+    function offeredCustomisationSteps() {
+        return customisationSteps.filter(function(entry) { return isStepOffered(entry.step) })
+    }
+
     function getWizardStepFromSidebarIndex(sidebarIndex) {
         // When offline, device selection is not shown, so indices shift
         if (hasNetworkConnectivity) {
@@ -524,19 +539,8 @@ Item {
                         border.color: Style.transparent
                         border.width: 0
                         radius: 0
-                        // Reference permissibleStepsBitmap and currentStep directly so QML
-                        // tracks them as dependencies and re-evaluates when they change.
                         property int _targetStep: root.getWizardStepFromSidebarIndex(stepItem.index)
-                        property bool isClickable: {
-                            if (root.isWriting) return false
-                            // If customization not supported, do not allow navigating back to customization group
-                            if (!root.customizationSupported && stepItem.index === root.customizationSidebarIndex) return false
-
-                            // Read permissibleStepsBitmap directly to create a reactive dependency
-                            var bit = 1 << _targetStep
-                            var isPermissible = (root.permissibleStepsBitmap & bit) !== 0
-                            return isPermissible || _targetStep < root.currentStep
-                        }
+                        property bool isClickable: !root.isWriting && root.isStepReachable(_targetStep)
  
                         // Header band with active background/border
                         Rectangle {
@@ -559,15 +563,8 @@ Item {
                                 enabled: stepItem.isClickable
                                 cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                                 onClicked: {
-                                    var targetStep = root.getWizardStepFromSidebarIndex(stepItem.index)
-                                    // Guard: skip customization group when unsupported
-                                    if (!root.customizationSupported && stepItem.index === root.customizationSidebarIndex) {
-                                        return
-                                    }
-                                    // Allow navigation to any permissible step or backward navigation
-                                    if (!root.isWriting && (root.isStepPermissible(targetStep) || root.currentStep > targetStep)) {
-                                        root.jumpToStep(targetStep)
-                                    }
+                                    if (stepItem.isClickable)
+                                        root.jumpToStep(stepItem._targetStep)
                                 }
                             }
                             RowLayout {
@@ -619,69 +616,18 @@ Item {
                                     border.width: 0
                                     antialiasing: true  // Smooth edges at non-integer scale factors
 
-                                    property bool isCurrentStep: {
-                                        if (root.currentStep < root.firstCustomizationStep || root.currentStep > root.getLastCustomizationStep()) {
-                                            return false
-                                        }
-                                        
-                                        // Map current step to display index by finding which label matches
-                                        var labels = root.getCustomizationSubstepLabels()
-                                        if (subItem.index >= labels.length) return false
-                                        
-                                        var currentStepLabel = ""
-                                        if (root.currentStep === root.stepHostnameCustomization) currentStepLabel = qsTr("Hostname")
-                                        else if (root.currentStep === root.stepLocaleCustomization) currentStepLabel = qsTr("Localisation")
-                                        else if (root.currentStep === root.stepUserCustomization) currentStepLabel = qsTr("User")
-                                        else if (root.currentStep === root.stepWifiCustomization) currentStepLabel = qsTr("Wi‑Fi")
-                                        else if (root.currentStep === root.stepRemoteAccess) currentStepLabel = qsTr("Remote access")
-                                        else if (root.currentStep === root.stepPiConnectCustomization) currentStepLabel = qsTr("Raspberry Pi Connect")
-                                        else if (root.currentStep === root.stepIfAndFeatures) currentStepLabel = qsTr("Interfaces & Features")
-                                        
-                                        return labels[subItem.index] === currentStepLabel
-                                    }
+                                    readonly property var entry: root.offeredCustomisationSteps()[subItem.index]
+                                    readonly property int step: entry ? entry.step : -1
+                                    property bool isCurrentStep: step === root.currentStep
                                     property bool isConfigured: root.isCustomizationSubstepConfigured(subItem.index)
-                                    property bool isClickable: root.customizationSupported && !root.isWriting && root.currentStep >= root.stepStorageSelection && (
-                                        // Allow navigation to any substep if we've reached customization
-                                        root.currentStep >= root.firstCustomizationStep ||
-                                        // Or if we've been to customization before (any substep configured)
-                                        root.hostnameConfigured || root.localeConfigured || root.userConfigured || 
-                                        root.wifiConfigured || root.sshEnabled || root.piConnectEnabled ||
-                                        // Or if any customization step has been made permissible
-                                        root.isStepPermissible(root.stepHostnameCustomization) ||
-                                        root.isStepPermissible(root.stepLocaleCustomization) ||
-                                        root.isStepPermissible(root.stepUserCustomization) ||
-                                        root.isStepPermissible(root.stepWifiCustomization) ||
-                                        root.isStepPermissible(root.stepRemoteAccess) ||
-                                        root.isStepPermissible(root.stepPiConnectCustomization) ||
-                                        root.isStepPermissible(root.stepIfAndFeatures)
-                                    )
+                                    property bool isClickable: !root.isWriting && step !== root.currentStep && root.isStepReachable(step)
 
                                     MouseArea {
                                         anchors.fill: parent
                                         hoverEnabled: true
                                         enabled: subItem.isClickable
                                         cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                        onClicked: {
-                                            // Map display index to actual step index based on available labels
-                                            var labels = root.getCustomizationSubstepLabels()
-                                            if (subItem.index >= labels.length) return
-                                            
-                                            var stepLabel = labels[subItem.index]
-                                            var target = root.firstCustomizationStep // default to hostname
-                                            
-                                            if (stepLabel === qsTr("Hostname")) target = root.stepHostnameCustomization
-                                            else if (stepLabel === qsTr("Localisation")) target = root.stepLocaleCustomization
-                                            else if (stepLabel === qsTr("User")) target = root.stepUserCustomization
-                                            else if (stepLabel === qsTr("Wi‑Fi")) target = root.stepWifiCustomization
-                                            else if (stepLabel === qsTr("Remote access")) target = root.stepRemoteAccess
-                                            else if (stepLabel === qsTr("Raspberry Pi Connect")) target = root.stepPiConnectCustomization
-                                            else if (stepLabel === qsTr("Interfaces & Features")) target = root.stepIfAndFeatures
-                                            
-                                            // Allow navigation to permissible steps or backward navigation within customization
-                                            if (root.currentStep !== target && (root.isStepPermissible(target) || target < root.currentStep)) {
-                                                root.jumpToStep(target)
-                                            }
-                                        }
+                                        onClicked: root.jumpToStep(subItem.step)
                                     }
                                     RowLayout {
                                         anchors.left: parent.left
@@ -880,30 +826,12 @@ Item {
             var nextIndex = root.currentStep + 1
             var replayPreviousWrite = writeAnotherMode && root.currentStep === stepStorageSelection
             
-            // Special handling for "write another" mode: skip directly to writing step after storage selection
             if (replayPreviousWrite) {
                 nextIndex = stepWriting
-                writeAnotherMode = false  // Reset the flag
-            }
-            // If customization is not supported, skip customization steps entirely
-            else if (!customizationSupported && nextIndex === firstCustomizationStep) {
-                nextIndex = stepWriting
-            }
-            // Skip the licence step when the OS names no licence
-            if (!eulaRequired && nextIndex === stepEulaAcceptance) {
-                nextIndex++
-            }
-            // Skip optional Secure Boot step when OS does not support it
-            if (!secureBootAvailable && nextIndex === stepSecureBootCustomization) {
-                nextIndex++
-            }
-            // Skip optional Raspberry Pi Connect step when OS does not support it
-            if (!piConnectAvailable && nextIndex === stepPiConnectCustomization) {
-                nextIndex++
-            }
-            // Skip interfaces and features if OS doesn't support it or no capabilities are available
-            if ((!ccRpiAvailable || !ifAndFeaturesAvailable) && nextIndex == stepIfAndFeatures) {
-                nextIndex++
+                writeAnotherMode = false
+            } else {
+                while (nextIndex < stepWriting && !isStepOffered(nextIndex))
+                    nextIndex++
             }
             // Before entering the writing step, apply customization (when supported)
             if (nextIndex === stepWriting) {
@@ -950,31 +878,10 @@ Item {
     function previousStep() {
         if (root.currentStep > 0) {
             var prevIndex = root.currentStep - 1
-            // From Writing step:
-            // - If customization not supported, jump straight back to Storage Selection
-            // - If Raspberry Pi Connect step is not available, skip it when navigating back
-            if (root.currentStep === stepWriting && !customizationSupported) {
-                prevIndex = stepStorageSelection
-            } else {
-                // Skip interfaces and features if OS doesn't support it or no capabilities are available
-                if (prevIndex == stepIfAndFeatures && (!ccRpiAvailable || !ifAndFeaturesAvailable)) {
-                    prevIndex--
-                }
-                if (prevIndex === stepPiConnectCustomization && !piConnectAvailable) {
-                    prevIndex--
-                }
-                if (prevIndex === stepSecureBootCustomization && !secureBootAvailable) {
-                    prevIndex--
-                }
-                if (prevIndex === stepEulaAcceptance && !eulaRequired) {
-                    prevIndex--
-                }
-                // Skip device selection if offline (it would be empty/useless)
-                if (prevIndex === stepDeviceSelection && !hasNetworkConnectivity) {
-                    // Can't go back further, stay at current step
-                    return
-                }
-            }
+            while (prevIndex >= 0 && !isStepOffered(prevIndex))
+                prevIndex--
+            if (prevIndex < 0)
+                return
             root.currentStep = prevIndex
             var prevComponent = getStepComponent(root.currentStep)
             if (prevComponent) {
@@ -1584,46 +1491,19 @@ Item {
     }
     
     function resetWizard() {
-        // Reset all wizard state to initial values
+        lastChoice = { device: "", os: "" }
+        resetScopes(["device", "os", "storage", "customisation"])
+        writeAnotherMode = false
         // Start at OS selection if offline, device selection if online
         currentStep = hasNetworkConnectivity ? 0 : 1
-        permissibleStepsBitmap = 1  // Reset to only Device step permissible
-        writeAnotherMode = false
-        selectedDeviceName = ""
-        selectedOsName = ""
-        selectedStorageName = ""
-        previousDeviceName = ""
-        previousOsName = ""
-        hostnameConfigured = false
-        localeConfigured = false
-        userConfigured = false
-        wifiConfigured = false
-        sshEnabled = false
-        piConnectEnabled = false
-        piConnectAvailable = false
-        targetIsFastboot = false
-        eulaRequired = false
-        eulaAccepted = false
+        furthestStep = currentStep
 
-        ccRpiAvailable = false
-        ifI2cEnabled = false
-        ifSpiEnabled = false
-        if1WireEnabled = false
-        ifSerial = ""
-        featUsbGadgetEnabled = false
-
-        supportsSerialConsoleOnly = false
-        supportsUsbGadget = false
-        
         // Reset hardware model selection to prevent stale state
         if (ImageWriterSingleton) {
             var hwModel = ImageWriterSingleton.getHWList()
             if (hwModel) {
                 hwModel.currentIndex = -1
             }
-            // Also clear ImageWriter's internal source and destination state
-            ImageWriterSingleton.setSrc("")
-            ImageWriterSingleton.setDst("", 0)
         }
         
         // Navigate back to the first step (device selection if online, OS selection if offline)
@@ -1634,8 +1514,7 @@ Item {
     function resetToWriteStep() {
         // Reset only the storage selection to allow choosing a new storage device
         // while preserving device, OS, and customization settings
-        selectedStorageName = ""
-        ImageWriterSingleton.setDst("", 0)
+        clearStorage()
         
         // Reset ephemeral Pi Connect state (session-only, not preserved)
         // The token is already cleared when write completes, but ensure the enabled flag is reset
@@ -1666,44 +1545,23 @@ Item {
             jumpToStep(stepUserCustomization)
             return
         }
-        hostnameConfigured = false
-        localeConfigured = false
-        userConfigured = false
-        wifiConfigured = false
-        sshEnabled = false
-        secureBootEnabled = false
-        piConnectEnabled = false
-        ifI2cEnabled = false
-        ifSpiEnabled = false
-        if1WireEnabled = false
-        ifSerial = ""
-        featUsbGadgetEnabled = false
+        resetScopes(["customisation"])
 
         jumpToStep(stepWriting)
     }
 
-    // Detect device selection changes and invalidate dependent steps
-    onSelectedDeviceNameChanged: {
-        if (previousDeviceName !== "" && previousDeviceName !== selectedDeviceName) {
-            console.log("Device changed from", previousDeviceName, "to", selectedDeviceName, "- invalidating dependent steps")
-            invalidateDeviceDependentSteps()
-        }
-        previousDeviceName = selectedDeviceName
-    }
-    
-    // Detect OS selection changes and invalidate dependent steps
-    onSelectedOsNameChanged: {
-        if (previousOsName !== "" && previousOsName !== selectedOsName) {
-            console.log("OS changed from", previousOsName, "to", selectedOsName, "- invalidating dependent steps")
-            invalidateOSDependentSteps()
-        }
-        previousOsName = selectedOsName
+    onSelectedDeviceNameChanged: noteChoice("device", selectedDeviceName, stepDeviceSelection,
+                                            ["os", "storage", "customisation"])
+    onSelectedOsIdChanged: noteChoice("os", selectedOsId, stepOSSelection,
+                                      ["storage", "customisation"])
+    onCustomizationSupportedChanged: {
+        if (!customizationSupported)
+            resetScopes(["customisation"])
     }
 
     // Keep customization items visible when navigating within customization
     onCurrentStepChanged: {
-        // Mark the current step as permissible for future navigation
-        markStepPermissible(currentStep)
+        furthestStep = Math.max(furthestStep, currentStep)
         
         if (!sidebarScroll) return
         if (currentStep >= firstCustomizationStep && currentStep <= getLastCustomizationStep()) {

@@ -44,8 +44,7 @@ TestCase {
     }
 
     function init() {
-        for (let i = wiz.stepDeviceSelection; i <= wiz.stepDone; i++)
-            wiz.markStepPermissible(i)
+        wiz.furthestStep = wiz.stepDone
     }
 
     function cleanup() {

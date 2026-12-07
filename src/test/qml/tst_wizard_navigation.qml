@@ -47,7 +47,9 @@ TestCase {
 
     function init() {
         // Each case starts from the state a fresh run has.
-        wiz.permissibleStepsBitmap = 1
+        wiz.lastChoice = { device: "", os: "" }
+        wiz.resetScopes(["device", "os", "storage", "customisation"])
+        wiz.furthestStep = wiz.stepDeviceSelection
         wiz.customizationSupported = true
         wiz.secureBootAvailable = false
         wiz.piConnectAvailable = false
@@ -67,233 +69,223 @@ TestCase {
         wiz.featUsbGadgetEnabled = false
         wiz.eulaRequired = false
         wiz.eulaAccepted = false
+        wiz.selectedOsId = ""
         wiz.selectedOsName = ""
         wiz.selectedStorageName = ""
     }
 
     // -- Which steps can be jumped to --------------------------------------
 
-    function test_only_device_selection_is_reachable_at_the_start() {
-        // Nothing has been chosen, so nothing after the first step should be
-        // reachable from the sidebar.
-        verify(wiz.isStepPermissible(wiz.stepDeviceSelection))
-        verify(!wiz.isStepPermissible(wiz.stepOSSelection))
-        verify(!wiz.isStepPermissible(wiz.stepStorageSelection))
-        verify(!wiz.isStepPermissible(wiz.stepWriting))
-    }
+    // Reachability is worked out, not recorded: nothing has to remember to
+    // withdraw a step when a choice goes.
 
-    function test_marking_a_step_makes_it_reachable() {
-        verify(!wiz.isStepPermissible(wiz.stepStorageSelection))
-        wiz.markStepPermissible(wiz.stepStorageSelection)
-        verify(wiz.isStepPermissible(wiz.stepStorageSelection))
-    }
-
-    function test_marking_one_step_does_not_mark_its_neighbours() {
-        wiz.markStepPermissible(wiz.stepUserCustomization)
-        verify(wiz.isStepPermissible(wiz.stepUserCustomization))
-        verify(!wiz.isStepPermissible(wiz.stepLocaleCustomization))
-        verify(!wiz.isStepPermissible(wiz.stepWifiCustomization))
-    }
-
-    function test_marking_a_step_twice_is_harmless() {
-        wiz.markStepPermissible(wiz.stepOSSelection)
-        wiz.markStepPermissible(wiz.stepOSSelection)
-        verify(wiz.isStepPermissible(wiz.stepOSSelection))
-    }
-
-    function test_every_step_can_be_marked_and_read_back() {
-        // The bitmap is 1 << index, so an index past 31 would silently wrap
-        // onto another step. There are 14, but this pins that the last one
-        // is genuinely distinguishable from the first.
-        for (let i = wiz.stepDeviceSelection; i <= wiz.stepDone; i++) {
-            wiz.permissibleStepsBitmap = 0
-            wiz.markStepPermissible(i)
-            verify(wiz.isStepPermissible(i), "step " + i + " reads back")
-            for (let j = wiz.stepDeviceSelection; j <= wiz.stepDone; j++) {
-                if (j !== i)
-                    verify(!wiz.isStepPermissible(j),
-                           "step " + i + " did not also mark " + j)
-            }
-        }
-    }
-
-    // -- Choosing a different device invalidates what followed -------------
-
-    function test_invalidating_from_a_step_clears_it_and_everything_after() {
-        for (let i = wiz.stepDeviceSelection; i <= wiz.stepDone; i++)
-            wiz.markStepPermissible(i)
-
-        wiz.invalidateStepsFrom(wiz.stepStorageSelection)
-
-        verify(wiz.isStepPermissible(wiz.stepDeviceSelection), "before is kept")
-        verify(wiz.isStepPermissible(wiz.stepOSSelection), "before is kept")
-        verify(!wiz.isStepPermissible(wiz.stepStorageSelection),
-               "the step itself goes")
-        verify(!wiz.isStepPermissible(wiz.stepUserCustomization), "and after")
-        verify(!wiz.isStepPermissible(wiz.stepWriting))
-    }
-
-    function test_invalidating_from_the_first_step_clears_everything() {
-        for (let i = wiz.stepDeviceSelection; i <= wiz.stepDone; i++)
-            wiz.markStepPermissible(i)
-
-        wiz.invalidateStepsFrom(wiz.stepDeviceSelection)
-        for (let i = wiz.stepDeviceSelection; i <= wiz.stepDone; i++)
-            verify(!wiz.isStepPermissible(i), "step " + i + " cleared")
-    }
-
-    function test_invalidating_past_the_end_keeps_everything() {
-        for (let i = wiz.stepDeviceSelection; i <= wiz.stepDone; i++)
-            wiz.markStepPermissible(i)
-
-        wiz.invalidateStepsFrom(wiz.stepDone + 1)
-        for (let i = wiz.stepDeviceSelection; i <= wiz.stepDone; i++)
-            verify(wiz.isStepPermissible(i), "step " + i + " kept")
-    }
-
-    function test_changing_device_invalidates_the_os_and_everything_after() {
-        // The case that matters: an OS and a card chosen for the previous
-        // board must not stay reachable once the board changes.
-        for (let i = wiz.stepDeviceSelection; i <= wiz.stepDone; i++)
-            wiz.markStepPermissible(i)
+    function walkedThrough(from) {
+        wiz.currentStep = from
+        wiz.furthestStep = wiz.stepWriting
+        wiz.selectedDeviceName = "Raspberry Pi 5"
+        wiz.selectedOsId = "https://example.invalid/os.img.xz"
         wiz.selectedOsName = "Raspberry Pi OS"
         wiz.selectedStorageName = "Generic SD"
-        wiz.hostnameConfigured = true
+    }
 
-        wiz.invalidateDeviceDependentSteps()
+    function test_nothing_ahead_is_reachable_at_the_start() {
+        wiz.currentStep = wiz.stepDeviceSelection
+        verify(!wiz.isStepReachable(wiz.stepOSSelection))
+        verify(!wiz.isStepReachable(wiz.stepStorageSelection))
+        verify(!wiz.isStepReachable(wiz.stepWriting))
+    }
 
-        verify(wiz.isStepPermissible(wiz.stepDeviceSelection),
-               "the device step itself stays reachable")
-        verify(!wiz.isStepPermissible(wiz.stepOSSelection))
-        verify(!wiz.isStepPermissible(wiz.stepStorageSelection))
-        compare(wiz.selectedOsName, "", "and the choices are forgotten")
-        compare(wiz.selectedStorageName, "")
-        compare(wiz.hostnameConfigured, false)
+    function test_a_step_behind_is_always_reachable() {
+        wiz.currentStep = wiz.stepWifiCustomization
+        verify(wiz.isStepReachable(wiz.stepOSSelection))
+        verify(wiz.isStepReachable(wiz.stepHostnameCustomization))
+        compare(wiz.isStepReachable(wiz.stepDeviceSelection), wiz.hasNetworkConnectivity,
+                "the board step exists only with a list to choose from")
+    }
+
+    function test_a_step_ahead_is_reachable_once_walked_to() {
+        walkedThrough(wiz.stepOSSelection)
+        verify(wiz.isStepReachable(wiz.stepStorageSelection))
+        verify(wiz.isStepReachable(wiz.stepWifiCustomization))
+
+        wiz.furthestStep = wiz.stepStorageSelection
+        verify(!wiz.isStepReachable(wiz.stepWifiCustomization),
+               "but no further than the user has been")
+    }
+
+    function test_the_summary_is_never_jumped_to() {
+        walkedThrough(wiz.stepStorageSelection)
+        wiz.furthestStep = wiz.stepDone
+        verify(!wiz.isStepReachable(wiz.stepWriting))
+        verify(!wiz.isStepReachable(wiz.stepDone))
+    }
+
+    function test_a_missing_choice_closes_what_was_built_on_it_data() {
+        return [
+            { tag: "no card", clear: "selectedStorageName",
+              open: "stepStorageSelection", closed: "stepHostnameCustomization" },
+            { tag: "no os", clear: "selectedOsName",
+              open: "stepOSSelection", closed: "stepStorageSelection" }
+        ]
+    }
+
+    function test_a_missing_choice_closes_what_was_built_on_it(data) {
+        walkedThrough(wiz.stepOSSelection)
+        verify(wiz.isStepReachable(wiz[data.closed]), "reachable to begin with")
+
+        wiz[data.clear] = ""
+
+        verify(wiz.isStepReachable(wiz[data.open]), "the step that asks for it stays")
+        verify(!wiz.isStepReachable(wiz[data.closed]), "what follows does not")
+    }
+
+    function test_a_licence_not_accepted_closes_the_card() {
+        walkedThrough(wiz.stepOSSelection)
+        wiz.eulaRequired = true
+        wiz.eulaAccepted = false
+        verify(wiz.isStepReachable(wiz.stepEulaAcceptance))
+        verify(!wiz.isStepReachable(wiz.stepStorageSelection),
+               "the sidebar cannot be used to walk past it")
+
+        wiz.eulaAccepted = true
+        verify(wiz.isStepReachable(wiz.stepStorageSelection))
+    }
+
+    function test_a_step_the_image_does_not_have_is_not_reachable() {
+        walkedThrough(wiz.stepHostnameCustomization)
+        verify(!wiz.isStepReachable(wiz.stepSecureBootCustomization))
+        verify(!wiz.isStepReachable(wiz.stepEulaAcceptance))
+
+        wiz.secureBootAvailable = true
+        verify(wiz.isStepReachable(wiz.stepSecureBootCustomization))
+
+        wiz.customizationSupported = false
+        verify(!wiz.isStepReachable(wiz.stepHostnameCustomization))
+        verify(!wiz.isStepReachable(wiz.stepSecureBootCustomization))
     }
 
     // -- When a change counts as a change ----------------------------------
     //
-    // The case above calls invalidateDeviceDependentSteps() directly, so it
-    // shows what invalidation does but not when it happens. That decision
-    // lives in the property-change handlers, and it has to distinguish three
-    // things: the first selection, a real change, and re-selecting what is
-    // already chosen.
-    //
-    // The third is the one with teeth. Without the inequality check, clicking
-    // the board you already had selected would discard the OS, the card and
-    // every customisation flag -- work the user had done, thrown away by an
-    // action that changed nothing.
+    // Re-selecting the board already chosen must not throw away the OS,
+    // the card and every customisation.
 
-    function selectDeviceFresh(name) {
-        // As a fresh run arrives at this step: nothing chosen before.
-        //
-        // Clearing first matters. These cases share one container, so the
-        // name may already be the one being selected -- and assigning a
-        // property its current value emits no change, so the handler under
-        // test would never run and the case would pass having exercised
-        // nothing. previousDeviceName is emptied before the clear so that
-        // the clear itself is not treated as a change either.
-        wiz.previousDeviceName = ""
-        if (wiz.selectedDeviceName === name)
-            wiz.selectedDeviceName = ""
-        wiz.previousDeviceName = ""
-        wiz.selectedDeviceName = name
-    }
-
-    function test_the_first_device_choice_invalidates_nothing() {
-        for (let i = wiz.stepDeviceSelection; i <= wiz.stepDone; i++)
-            wiz.markStepPermissible(i)
-        wiz.selectedOsName = "Raspberry Pi OS"
-        wiz.previousOsName = "Raspberry Pi OS"
-
-        selectDeviceFresh("Raspberry Pi 5")
-
-        verify(wiz.isStepPermissible(wiz.stepOSSelection),
-               "nothing was thrown away")
-        compare(wiz.selectedOsName, "Raspberry Pi OS")
-        compare(wiz.previousDeviceName, "Raspberry Pi 5",
-                "and the choice is remembered for next time")
-    }
-
-    function test_choosing_a_different_device_invalidates_what_followed() {
-        selectDeviceFresh("Raspberry Pi 5")
-        for (let i = wiz.stepDeviceSelection; i <= wiz.stepDone; i++)
-            wiz.markStepPermissible(i)
-        wiz.selectedOsName = "Raspberry Pi OS"
-        wiz.selectedStorageName = "Generic SD"
+    function chosen() {
+        walkedThrough(wiz.stepWriting)
+        wiz.lastChoice = { device: "Raspberry Pi 5", os: "https://example.invalid/os.img.xz" }
         wiz.hostnameConfigured = true
+        wiz.secureBootEnabled = true
+        wiz.ifI2cEnabled = true
+        wiz.targetIsFastboot = true
+        ImageWriterSingleton.setSrc("file:///tmp/whatever.img")
+        ImageWriterSingleton.setDst("/dev/null", 1024 * 1024)
+    }
+
+    function test_the_first_device_choice_forgets_nothing() {
+        wiz.selectedOsId = "https://example.invalid/os.img.xz"
+        wiz.selectedOsName = "Raspberry Pi OS"
+        wiz.furthestStep = wiz.stepWriting
+
+        wiz.selectedDeviceName = "Raspberry Pi 5"
+
+        compare(wiz.selectedOsName, "Raspberry Pi OS")
+        compare(wiz.furthestStep, wiz.stepWriting)
+    }
+
+    function test_a_different_device_forgets_the_os_the_card_and_the_rest() {
+        chosen()
 
         wiz.selectedDeviceName = "Raspberry Pi 4"
 
-        verify(!wiz.isStepPermissible(wiz.stepOSSelection),
-               "the OS chosen for the other board is no longer reachable")
+        compare(wiz.selectedOsId, "")
         compare(wiz.selectedOsName, "")
         compare(wiz.selectedStorageName, "")
+        compare(wiz.targetIsFastboot, false)
         compare(wiz.hostnameConfigured, false)
+        compare(wiz.secureBootEnabled, false)
+        compare(wiz.ifI2cEnabled, false)
+        compare(wiz.furthestStep, wiz.stepDeviceSelection,
+                "and the user has not walked past the board with this one")
+        verify(!ImageWriterSingleton.readyToWrite(),
+               "the writer no longer holds the image or the card either")
     }
 
-    function test_arriving_at_the_device_already_recorded_keeps_everything() {
-        // The handler's second condition: it fires only when the name it
-        // last saw differs from the one now set.
-        //
-        // Re-clicking the selected board cannot show this. QML emits no
-        // change for an assignment of the value a property already holds, so
-        // the handler never runs and the condition is never reached -- a test
-        // written that way passes whatever the condition says, which is how
-        // this one started out.
-        selectDeviceFresh("Raspberry Pi 5")
-        for (let i = wiz.stepDeviceSelection; i <= wiz.stepDone; i++)
-            wiz.markStepPermissible(i)
-        wiz.selectedOsName = "Raspberry Pi OS"
-        wiz.selectedStorageName = "Generic SD"
-        wiz.hostnameConfigured = true
+    function test_a_different_os_forgets_the_card_but_not_the_board() {
+        chosen()
 
-        wiz.previousDeviceName = "Raspberry Pi 4"
-        wiz.selectedDeviceName = "Raspberry Pi 4"
+        wiz.selectedOsId = "https://example.invalid/other.img.xz"
 
-        verify(wiz.isStepPermissible(wiz.stepOSSelection))
-        compare(wiz.selectedOsName, "Raspberry Pi OS", "the OS survived")
-        compare(wiz.selectedStorageName, "Generic SD")
-        compare(wiz.hostnameConfigured, true)
-    }
-
-    function test_choosing_a_different_os_invalidates_the_card_but_not_the_board() {
-        // An OS change invalidates from storage onward: the card was chosen
-        // knowing the image size, and the customisation depends on the OS.
-        // The board is upstream of the choice and stays.
-        wiz.previousOsName = "Raspberry Pi OS"
-        wiz.selectedOsName = "Raspberry Pi OS"
-        for (let i = wiz.stepDeviceSelection; i <= wiz.stepDone; i++)
-            wiz.markStepPermissible(i)
-        wiz.selectedStorageName = "Generic SD"
-        wiz.hostnameConfigured = true
-
-        wiz.selectedOsName = "Ubuntu Server"
-
-        verify(wiz.isStepPermissible(wiz.stepDeviceSelection),
-               "the board is untouched")
-        verify(wiz.isStepPermissible(wiz.stepOSSelection),
-               "and so is the step that was just used")
-        verify(!wiz.isStepPermissible(wiz.stepStorageSelection))
+        compare(wiz.selectedDeviceName, "Raspberry Pi 5")
         compare(wiz.selectedStorageName, "")
         compare(wiz.hostnameConfigured, false)
+        compare(wiz.secureBootEnabled, false)
+        compare(wiz.furthestStep, wiz.stepOSSelection)
+        verify(!ImageWriterSingleton.readyToWrite(), "the writer has no card")
     }
 
-    function test_arriving_at_the_os_already_recorded_keeps_everything() {
-        // As above, for the OS handler: the two are made to agree so the
-        // condition is actually evaluated rather than skipped.
-        wiz.previousOsName = "Raspberry Pi OS"
-        wiz.selectedOsName = "Ubuntu Server"
-        for (let i = wiz.stepDeviceSelection; i <= wiz.stepDone; i++)
-            wiz.markStepPermissible(i)
-        wiz.selectedStorageName = "Generic SD"
-        wiz.hostnameConfigured = true
+    function test_two_images_with_one_name_are_different_choices() {
+        chosen()
+        wiz.selectedOsName = "custom.img"
 
-        wiz.previousOsName = "Raspberry Pi OS"
-        wiz.selectedOsName = "Raspberry Pi OS"
+        wiz.selectedOsId = "file:///somewhere/else/custom.img"
+        wiz.selectedOsName = "custom.img"
+
+        compare(wiz.selectedStorageName, "", "the card went with the other image")
+    }
+
+    function test_a_new_name_for_the_same_image_is_not_a_change() {
+        chosen()
+
+        wiz.selectedOsName = "Raspberry Pi OS (renamed)"
 
         compare(wiz.selectedStorageName, "Generic SD")
         compare(wiz.hostnameConfigured, true)
+    }
+
+    function test_an_image_that_cannot_be_customised_carries_nothing() {
+        chosen()
+
+        wiz.customizationSupported = false
+
+        compare(wiz.hostnameConfigured, false)
+        compare(wiz.secureBootEnabled, false)
+        compare(wiz.selectedStorageName, "Generic SD", "the card is not customisation")
+    }
+
+    // -- What can be forgotten ----------------------------------------------
+    //
+    // A name in the table that is not a property would be set on nothing.
+
+    function test_every_scoped_property_exists_and_starts_at_its_default() {
+        const fresh = containerComponent.createObject(testCase)
+        verify(fresh)
+        let count = 0
+        for (const scope in fresh.scopeDefaults) {
+            for (const key in fresh.scopeDefaults[scope]) {
+                verify(fresh[key] !== undefined, scope + "." + key + " is a property")
+                compare(fresh[key], fresh.scopeDefaults[scope][key],
+                        scope + "." + key + " starts at its default")
+                count++
+            }
+        }
+        verify(count > 25, "the table is the size expected (" + count + ")")
+        fresh.destroy()
+    }
+
+    function test_starting_over_leaves_every_scoped_property_at_its_default() {
+        chosen()
+        wiz.eulaRequired = true
+        wiz.eulaAccepted = true
+        wiz.userRequired = true
+        wiz.passwordlessSudoAvailable = true
+        wiz.secureBootAvailable = true
+        wiz.supportsUsbGadget = true
+
+        wiz.resetWizard()
+
+        for (const scope in wiz.scopeDefaults) {
+            for (const key in wiz.scopeDefaults[scope])
+                compare(wiz[key], wiz.scopeDefaults[scope][key], scope + "." + key)
+        }
     }
 
     // -- Which step comes next ---------------------------------------------
@@ -454,21 +446,23 @@ TestCase {
 
     function test_choosing_a_different_os_withdraws_the_licence() {
         // The acceptance was for the other OS's text.
-        wiz.previousOsName = "Vendor OS"
-        wiz.selectedOsName = "Vendor OS"
-        for (let i = wiz.stepDeviceSelection; i <= wiz.stepDone; i++)
-            wiz.markStepPermissible(i)
+        walkedThrough(wiz.stepOSSelection)
         wiz.eulaRequired = true
         wiz.eulaAccepted = true
+        wiz.selectedOsId = "https://example.invalid/vendor.img.xz"
+        wiz.selectedOsName = "Vendor OS"
+        wiz.selectedStorageName = "Generic SD"
+        wiz.furthestStep = wiz.stepWriting
 
+        wiz.selectedOsId = "https://example.invalid/another.img.xz"
         wiz.selectedOsName = "Another OS"
+        wiz.eulaRequired = true
+        wiz.eulaAccepted = false
 
-        verify(wiz.isStepPermissible(wiz.stepOSSelection))
-        verify(!wiz.isStepPermissible(wiz.stepEulaAcceptance),
+        verify(wiz.isStepReachable(wiz.stepOSSelection))
+        verify(!wiz.isStepReachable(wiz.stepStorageSelection),
                "the licence step must be passed again")
-        verify(!wiz.isStepPermissible(wiz.stepStorageSelection))
-        verify(!wiz.eulaAccepted)
-        verify(!wiz.eulaRequired, "until the new OS says it has one")
+        compare(wiz.selectedStorageName, "")
     }
 
     // -- Writing a second card ---------------------------------------------
@@ -644,8 +638,7 @@ TestCase {
     // the card, and the Connect flag whose token has already been discarded.
 
     function test_starting_over_forgets_every_choice() {
-        for (let i = wiz.stepDeviceSelection; i <= wiz.stepDone; i++)
-            wiz.markStepPermissible(i)
+        wiz.furthestStep = wiz.stepDone
         wiz.selectedDeviceName = "Raspberry Pi 5"
         wiz.selectedOsName = "Raspberry Pi OS"
         wiz.selectedStorageName = "Generic SD"
@@ -663,8 +656,8 @@ TestCase {
         compare(wiz.userConfigured, false)
         compare(wiz.sshEnabled, false)
         compare(wiz.piConnectEnabled, false)
-        verify(!wiz.isStepPermissible(wiz.stepOSSelection),
-               "and nothing past the first step is reachable again")
+        compare(wiz.furthestStep, wiz.currentStep,
+                "and nothing past the first step is reachable again")
     }
 
     function test_starting_over_leaves_the_writer_with_no_target() {
@@ -682,21 +675,17 @@ TestCase {
     }
 
     function test_starting_over_forgets_what_was_previously_selected() {
-        // previousDeviceName is what decides whether the next selection
-        // counts as a change; left set, the first choice of the new run
-        // would invalidate steps that were never configured.
-        selectDeviceFresh("Raspberry Pi 5")
-        compare(wiz.previousDeviceName, "Raspberry Pi 5")
+        wiz.selectedDeviceName = "Raspberry Pi 5"
+        wiz.selectedOsId = "https://example.invalid/os.img.xz"
 
         wiz.resetWizard()
 
-        compare(wiz.previousDeviceName, "")
-        compare(wiz.previousOsName, "")
+        compare(wiz.lastChoice.device, "")
+        compare(wiz.lastChoice.os, "")
     }
 
     function test_writing_another_copy_keeps_the_answers_and_drops_the_card() {
-        for (let i = wiz.stepDeviceSelection; i <= wiz.stepDone; i++)
-            wiz.markStepPermissible(i)
+        wiz.furthestStep = wiz.stepDone
         wiz.selectedDeviceName = "Raspberry Pi 5"
         wiz.selectedOsName = "Raspberry Pi OS"
         wiz.selectedStorageName = "The first card"
@@ -995,16 +984,11 @@ TestCase {
         return null
     }
 
-    // The choices go in before the steps are marked, not after. Naming a
-    // board invalidates every step after it -- an OS and a card chosen for a
-    // different one must not stay reachable -- so marking first and choosing
-    // afterwards silently undoes the marking.
     function goToStep(step) {
         wiz.selectedDeviceName = "Raspberry Pi 5"
         wiz.selectedOsName = "Raspberry Pi OS (64-bit)"
         wiz.selectedStorageName = "Generic Mass-Storage 32 GB"
-        for (let i = wiz.stepDeviceSelection; i <= wiz.stepDone; i++)
-            wiz.markStepPermissible(i)
+        wiz.furthestStep = wiz.stepDone
         wiz.jumpToStep(step)
         compare(wiz.currentStep, step, "the wizard is on the step")
         const stack = findStepStack(wiz)
@@ -1228,7 +1212,7 @@ TestCase {
 
         // Row 0 is the first step in whichever layout is showing.
         const target = wiz.getWizardStepFromSidebarIndex(0)
-        verify(wiz.isStepPermissible(target), "the step has been reached")
+        verify(wiz.isStepReachable(target), "the step has been reached")
 
         mouseClick(sidebarRow(0))
         waitForRendering(testCase)
@@ -1257,8 +1241,7 @@ TestCase {
 
     function test_clicking_a_step_not_yet_reached_goes_nowhere() {
         giveTheWizardASize()
-        // Only the first step is permissible, as it is on a fresh run.
-        wiz.permissibleStepsBitmap = 1
+        wiz.furthestStep = wiz.stepDeviceSelection
         wiz.jumpToStep(wiz.getWizardStepFromSidebarIndex(0))
         const startedOn = wiz.currentStep
         waitForRendering(testCase)
@@ -1339,7 +1322,6 @@ TestCase {
 
     function test_clicking_a_customisation_substep_goes_to_that_step() {
         showTheSublist(wiz.stepWifiCustomization)
-        wiz.markStepPermissible(wiz.stepHostnameCustomization)
         waitForRendering(testCase)
 
         const hostname = wiz.getCustomizationSubstepLabels()[0]
@@ -1361,12 +1343,8 @@ TestCase {
         // already passed. Nothing further on depends on it, so the step does
         // not have to have been marked reachable.
         showTheSublist(wiz.stepWifiCustomization)
-        // Deliberately not permissible: only backward navigation should be
-        // carrying this.
-        wiz.permissibleStepsBitmap = 1
-        wiz.markStepPermissible(wiz.stepWifiCustomization)
-        verify(!wiz.isStepPermissible(wiz.stepHostnameCustomization),
-               "the earlier step is not marked reachable")
+        wiz.furthestStep = wiz.stepDeviceSelection
+        wiz.selectedStorageName = ""
         waitForRendering(testCase)
 
         const hostname = wiz.getCustomizationSubstepLabels()[0]
@@ -1381,8 +1359,7 @@ TestCase {
         // The steps in between set what a later one shows, so jumping over
         // them would land the user on a step configured from nothing.
         showTheSublist(wiz.stepHostnameCustomization)
-        wiz.permissibleStepsBitmap = 1
-        wiz.markStepPermissible(wiz.stepHostnameCustomization)
+        wiz.furthestStep = wiz.stepHostnameCustomization
         waitForRendering(testCase)
 
         const labels = wiz.getCustomizationSubstepLabels()
@@ -1397,6 +1374,31 @@ TestCase {
 
         compare(wiz.currentStep, startedOn,
                 "clicking '" + furthest + "' did not skip what comes before it")
+    }
+
+    function test_clicking_secure_boot_goes_to_secure_boot() {
+        // A hand-written label map once left this out; it went to Hostname.
+        wiz.secureBootAvailable = true
+        showTheSublist(wiz.stepPiConnectCustomization)
+        wiz.secureBootAvailable = true
+        wiz.piConnectAvailable = true
+        waitForRendering(testCase)
+
+        mouseClick(substepRow(qsTr("Secure Boot")))
+        waitForRendering(testCase)
+
+        compare(wiz.currentStep, wiz.stepSecureBootCustomization)
+    }
+
+    function test_clicking_ahead_to_the_summary_goes_nowhere() {
+        giveTheWizardASize()
+        goToStep(wiz.stepStorageSelection)
+        waitForRendering(testCase)
+
+        mouseClick(sidebarRow(writingRowIndex()))
+        waitForRendering(testCase)
+
+        compare(wiz.currentStep, wiz.stepStorageSelection)
     }
 
     // Every substep row inside one sidebar row.

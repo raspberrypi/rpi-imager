@@ -1280,13 +1280,11 @@ int main(int argc, char *argv[])
                 const int jumpTarget =
                     writeSpec.isEmpty() ? step : wizard->property("stepWriting").toInt();
 
-                // Steps normally unlock as their prerequisites are met, and a
-                // screenshot run has satisfied none of them. Marking them all
-                // permissible renders the sidebar the way a real run would
-                // rather than greying most of it out.
+                // A screenshot run has walked through nothing. Say it has, so
+                // the sidebar is drawn as a real run would draw it.
                 const int totalSteps = wizard->property("totalSteps").toInt();
-                if (totalSteps > 0 && totalSteps < 31)
-                    wizard->setProperty("permissibleStepsBitmap", (1 << totalSteps) - 1);
+                if (totalSteps > 0)
+                    wizard->setProperty("furthestStep", totalSteps - 1);
 
                 // jumpToStep() is what a sidebar click calls: it moves the
                 // stack as well as the highlight. Setting currentStep alone
