@@ -11,7 +11,7 @@ import QtQuick.Layouts
 import "../../qmlcomponents"
 import RpiImager
 
-// Three states served by one dialog:
+// Four states served by one dialog:
 //
 //   1. NeedsInstall  – SMAppService has never been registered for this
 //      bundle. The "Continue" button calls the C++ side which invokes
@@ -27,8 +27,11 @@ import RpiImager
 //      helper did not respond over XPC (disabled in Background Items,
 //      mismatched/unsigned build, etc.).
 //
+//   4. NeedsRepair – Enabled, and this build is one the helper would
+//      accept, yet macOS is not starting it. Offers a fresh registration.
+//
 // The owning view binds `state` to ImageWriter.privilegedHelperState
-// and shows the dialog when state ∈ { NeedsInstall, NeedsApproval, Unknown }.
+// and shows the dialog for every state but Ready and Unavailable.
 BaseDialog {
     id: root
 
@@ -44,6 +47,10 @@ BaseDialog {
         helperState === ImageWriterSingleton.NeedsApproval
     readonly property bool isNeedsAttention:
         helperState === ImageWriterSingleton.Unknown
+    // Enabled in System Settings, yet macOS cannot start it. Imager has
+    // already registered it afresh once by the time this shows.
+    readonly property bool isNeedsRepair:
+        helperState === ImageWriterSingleton.NeedsRepair
 
     function escapePressed() {
         root.reject()
@@ -56,6 +63,9 @@ BaseDialog {
                    : [titleText, descriptionText, hintText]
         }, 0)
         registerFocusGroup("buttons", function(){
+            if (root.isNeedsRepair) {
+                return [cancelButton, openSettingsButton, repairButton]
+            }
             if (root.isMac && (root.isNeedsApproval || root.isNeedsAttention)) {
                 return [cancelButton, openSettingsButton]
             }
@@ -66,7 +76,10 @@ BaseDialog {
     Text {
         id: titleText
         textFormat: Text.PlainText
-        text: root.isNeedsAttention
+        objectName: "helperDialogTitle"
+        text: root.isNeedsRepair
+              ? qsTr("Privileged Helper not responding")
+              : root.isNeedsAttention
               ? qsTr("Privileged Helper unavailable")
               : (root.isNeedsApproval
                  ? qsTr("Allow Raspberry Pi Imager Privileged Helper")
@@ -83,7 +96,14 @@ BaseDialog {
     Text {
         id: descriptionText
         textFormat: Text.PlainText
-        text: !root.isMac
+        objectName: "helperDialogDescription"
+        text: root.isNeedsRepair
+              ? qsTr("macOS has the privileged helper enabled, but is not "
+                     + "starting it. This can happen after replacing "
+                     + "Raspberry Pi Imager with a different version.\n\n"
+                     + "Raspberry Pi Imager tried registering the helper "
+                     + "again, and it still did not respond.")
+              : !root.isMac
               ? (root.isNeedsAttention
                  ? qsTr("Raspberry Pi Imager could not communicate with its "
                         + "privileged helper, which is required to unmount "
@@ -121,7 +141,12 @@ BaseDialog {
     Text {
         id: hintText
         textFormat: Text.PlainText
-        text: !root.isMac
+        objectName: "helperDialogHint"
+        text: root.isNeedsRepair
+              ? qsTr("Try again, or turn Raspberry Pi Imager off and on under "
+                     + "General → Login Items & Extensions → Allow in the "
+                     + "Background. Restarting your Mac also clears it.")
+              : !root.isMac
               ? (Qt.platform.os === "windows"
                  ? qsTr("Windows will ask through User Account Control.")
                  : qsTr("You will be asked for your password."))
@@ -144,6 +169,7 @@ BaseDialog {
     Text {
         id: errorText
         textFormat: Text.PlainText
+        objectName: "helperDialogError"
         text: root.installError
         visible: text.length > 0
         wrapMode: Text.WordWrap
@@ -170,7 +196,9 @@ BaseDialog {
 
         ImButtonRed {
             id: openSettingsButton
-            visible: root.isMac && (root.isNeedsApproval || root.isNeedsAttention)
+            objectName: "helperDialogOpenSettings"
+            visible: root.isNeedsRepair
+                     || (root.isMac && (root.isNeedsApproval || root.isNeedsAttention))
             text: qsTr("Open System Settings")
             accessibleDescription: qsTr("Open the Login Items pane in System Settings so you can allow the helper")
             Layout.preferredWidth: 200
@@ -184,7 +212,22 @@ BaseDialog {
         }
 
         ImButtonRed {
+            id: repairButton
+            objectName: "helperDialogRepair"
+            visible: root.isNeedsRepair
+            text: qsTr("Try again")
+            accessibleDescription: qsTr("Register the privileged helper with macOS again")
+            Layout.preferredWidth: 130
+            activeFocusOnTab: true
+            onClicked: {
+                root.installError = ImageWriterSingleton
+                    ? ImageWriterSingleton.repairPrivilegedHelper() : ""
+            }
+        }
+
+        ImButtonRed {
             id: primaryButton
+            objectName: "helperDialogContinue"
             visible: root.isNeedsInstall || (!root.isMac && root.isNeedsAttention)
             text: qsTr("Continue")
             accessibleDescription: qsTr("Ask the system to allow the privileged helper")

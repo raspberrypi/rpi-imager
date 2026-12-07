@@ -7,6 +7,7 @@
 #import <DiskArbitration/DiskArbitration.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 #include "macos_disk_label.h"
+#import <Security/Security.h>
 #import <ServiceManagement/ServiceManagement.h>
 #import "../../writer/server/mac/RpiImagerWriterProtocol.h"
 
@@ -170,6 +171,43 @@ MacOSXpcBackend::~MacOSXpcBackend() {
     }
 }
 
+namespace {
+
+// An unsigned build shares the installed app's bundle identifier, and is
+// refused by its helper. That is not a registration to repair, and
+// unregistering from here would take the installed app's helper with it.
+bool selfIsTeamSigned() {
+    SecCodeRef self = NULL;
+    if (SecCodeCopySelf(kSecCSDefaultFlags, &self) != errSecSuccess || !self) {
+        return false;
+    }
+    CFDictionaryRef info = NULL;
+    const OSStatus status = SecCodeCopySigningInformation(
+        self, kSecCSSigningInformation, &info);
+    CFRelease(self);
+    if (status != errSecSuccess || !info) {
+        return false;
+    }
+    const bool signed_by_team =
+        CFDictionaryGetValue(info, kSecCodeInfoTeamIdentifier) != NULL;
+    CFRelease(info);
+    return signed_by_team;
+}
+
+// macOS says the helper is enabled, yet nothing answers.
+proto::HelperState stateWhenSilent() {
+    if (@available(macOS 13.0, *)) {
+        SMAppService* svc = [SMAppService daemonServiceWithPlistName:
+            @"com.raspberrypi.rpi-imager.writer.plist"];
+        if (svc && svc.status == SMAppServiceStatusEnabled && selfIsTeamSigned()) {
+            return proto::HELPER_STATE_INSTALLED_UNRESPONSIVE;
+        }
+    }
+    return proto::HELPER_STATE_UNKNOWN;
+}
+
+} // namespace
+
 std::string MacOSXpcBackend::backendDescription() const {
     return "MacOSXpcBackend (NSXPC -> rpi-imager-writer)";
 }
@@ -271,36 +309,14 @@ Result<proto::HelperStatus> MacOSXpcBackend::queryHelperStatus() {
         if (!sync->cv.wait_for(lk, timeout, [&] { return sync->done; })) {
             proto::HelperStatus s;
             s.set_client_version("phase-1b-poc");
-            if (@available(macOS 13.0, *)) {
-                SMAppService* svc = [SMAppService daemonServiceWithPlistName:
-                    @"com.raspberrypi.rpi-imager.writer.plist"];
-                if (svc && svc.status == SMAppServiceStatusEnabled) {
-                    // macOS reports the daemon enabled but it did not respond;
-                    // usually disabled under Login Items / Background Items.
-                    s.set_state(proto::HELPER_STATE_INSTALLED_DISABLED);
-                } else {
-                    s.set_state(proto::HELPER_STATE_UNKNOWN);
-                }
-            } else {
-                s.set_state(proto::HELPER_STATE_UNKNOWN);
-            }
+            s.set_state(stateWhenSilent());
             return Result<proto::HelperStatus>::success(std::move(s));
         }
 
         if (sync->connection_error) {
             proto::HelperStatus s;
             s.set_client_version("phase-1b-poc");
-            if (@available(macOS 13.0, *)) {
-                SMAppService* svc = [SMAppService daemonServiceWithPlistName:
-                    @"com.raspberrypi.rpi-imager.writer.plist"];
-                if (svc && svc.status == SMAppServiceStatusEnabled) {
-                    s.set_state(proto::HELPER_STATE_INSTALLED_DISABLED);
-                } else {
-                    s.set_state(proto::HELPER_STATE_UNKNOWN);
-                }
-            } else {
-                s.set_state(proto::HELPER_STATE_UNKNOWN);
-            }
+            s.set_state(stateWhenSilent());
             return Result<proto::HelperStatus>::success(std::move(s));
         }
 
@@ -354,6 +370,14 @@ Result<void> MacOSXpcBackend::uninstallHelper() {
             if (!service) {
                 // Treat "no plist" as already-uninstalled.
                 return Result<void>::success();
+            }
+            {
+                // Whatever answers next is a different process.
+                std::lock_guard<std::mutex> lk(state_->connection_mutex);
+                if (state_->connection) {
+                    [state_->connection invalidate];
+                    state_->connection = nil;
+                }
             }
             NSError* err = nil;
             BOOL ok = [service unregisterAndReturnError:&err];

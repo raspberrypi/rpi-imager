@@ -482,6 +482,7 @@ ApplicationWindow {
         const s = ImageWriterSingleton.privilegedHelperState
         if (s === ImageWriterSingleton.NeedsInstall ||
             s === ImageWriterSingleton.NeedsApproval ||
+            s === ImageWriterSingleton.NeedsRepair ||
             s === ImageWriterSingleton.Unknown) {
             if (!privilegedHelperDialog.opened) privilegedHelperDialog.open()
         } else if (privilegedHelperDialog.opened) {
@@ -513,6 +514,19 @@ ApplicationWindow {
                       || ImageWriterSingleton.privilegedHelperState === ImageWriterSingleton.Unknown)
         onTriggered: {
             ImageWriterSingleton.refreshPrivilegedHelperState()
+        }
+    }
+
+    Connections {
+        // The timer above would have launchd retry a helper it cannot
+        // start every two seconds. Coming back from System Settings is
+        // the one moment a look is worth it.
+        target: Qt.application
+        function onStateChanged() {
+            if (Qt.application.state === Qt.ApplicationActive
+                    && privilegedHelperDialog.opened
+                    && ImageWriterSingleton.privilegedHelperState === ImageWriterSingleton.NeedsRepair)
+                ImageWriterSingleton.refreshPrivilegedHelperState()
         }
     }
 

@@ -78,6 +78,28 @@ Three things about this are deliberate:
 An unprivileged run with no way to authenticate, such as over SSH with no
 login session, is refused.
 
+## A helper that is enabled but will not start
+
+`launchctl print system/com.raspberrypi.rpi-imager.writer` showing
+`job state = spawn failed` (exit 78, `EX_CONFIG`) while System Settings has
+the switch on means launchd holds a registration made by a build since
+replaced. `SMAppService` still reports Enabled, so the app sees an approved
+helper that never answers.
+
+The app reports this as `HELPER_STATE_INSTALLED_UNRESPONSIVE`, unregisters
+and registers once per run, and shows "Privileged Helper not responding"
+with a Try again button if that does not help. It does not poll in that
+state: every probe makes launchd try the helper again.
+
+Only a team-signed build does any of this. An unsigned build shares the
+bundle identifier, is refused by the installed helper, and would otherwise
+unregister the helper of the app in /Applications; it reports Unknown as
+before.
+
+By hand: turn Raspberry Pi Imager off and on under General → Login Items &
+Extensions, or `sudo launchctl bootout system/com.raspberrypi.rpi-imager.writer`
+and reopen the app, or restart.
+
 ## Running the helper from a build tree
 
 The helper only listens on its launchd Mach service, so it has to be

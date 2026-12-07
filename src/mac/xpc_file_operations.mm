@@ -185,6 +185,12 @@ FileError XpcFileOperations::OpenDevice(const std::string& path) {
         }
     }
 
+    if (status.value.state() == HS::HELPER_STATE_INSTALLED_UNRESPONSIVE) {
+        FileOperationsLog(
+            "XpcFileOperations: helper is enabled but macOS is not starting it");
+        return FileError::kOpenError;
+    }
+
     if (status.value.state() == HS::HELPER_STATE_INSTALLED_DISABLED) {
         // SMAppService reports the helper is registered but the user
         // hasn't approved it (or has disabled it from Settings). No

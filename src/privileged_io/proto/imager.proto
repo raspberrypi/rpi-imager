@@ -93,6 +93,7 @@ enum HelperState {
   HELPER_STATE_INSTALLED_DISABLED = 2;   // user disabled in Settings/Login Items
   HELPER_STATE_INSTALLED_READY = 3;
   HELPER_STATE_VERSION_MISMATCH = 4;
+  HELPER_STATE_INSTALLED_UNRESPONSIVE = 5;   // enabled, but cannot be started
 }
 
 message HelperStatus {

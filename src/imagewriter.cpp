@@ -5785,6 +5785,9 @@ void ImageWriter::refreshPrivilegedHelperState()
             case HS::HELPER_STATE_INSTALLED_DISABLED:
                 newState = PrivilegedHelperState::NeedsApproval;
                 break;
+            case HS::HELPER_STATE_INSTALLED_UNRESPONSIVE:
+                newState = PrivilegedHelperState::NeedsRepair;
+                break;
             case HS::HELPER_STATE_VERSION_MISMATCH:
                 newState = PrivilegedHelperState::NeedsInstall;
                 break;
@@ -5792,6 +5795,15 @@ void ImageWriter::refreshPrivilegedHelperState()
                 newState = PrivilegedHelperState::Unknown;
                 break;
         }
+    }
+    // A registration left by a build since replaced is one macOS cannot
+    // start. Once, unasked: each probe makes launchd try the helper again,
+    // so repeating this on a timer would only spin it.
+    if (newState == PrivilegedHelperState::NeedsRepair && !_helperRepairTried) {
+        _helperRepairTried = true;
+        qDebug() << "Privileged helper enabled but silent; registering it afresh";
+        repairPrivilegedHelper();
+        return;
     }
     // If the backend isn't the XPC helper (e.g. user opted into
     // legacy authopen via RPI_IMAGER_USE_LEGACY_AUTHOPEN=1), nothing
@@ -5904,6 +5916,37 @@ QString ImageWriter::installPrivilegedHelper()
     if (failure.isEmpty())
         failure = tr("the helper did not respond.");
     return tr("The privileged helper could not be started: %1").arg(failure);
+}
+
+QString ImageWriter::repairPrivilegedHelper()
+{
+    if (sandboxRefuses("repairing the privileged helper"))
+        return {};
+    _helperRepairTried = true;
+    auto& w = ::rpi_imager::getProcessPrivilegedWriter();
+    QString failure;
+    if (w.backend() == ::rpi_imager::privileged::BackendKind::MacOSXpc) {
+        auto removed = w.uninstallHelper();
+        if (!removed.ok)
+            qDebug() << "repairPrivilegedHelper:" << QString::fromStdString(removed.error.detail());
+        // launchd takes a moment to let go of the old job, and refuses the
+        // new one until it has.
+        for (int attempt = 0; attempt < 10; ++attempt) {
+            auto added = w.installHelper();
+            failure = added.ok ? QString() : QString::fromStdString(added.error.detail());
+            if (added.ok)
+                break;
+            QThread::msleep(300);
+        }
+    }
+    refreshPrivilegedHelperState();
+    if (_privilegedHelperState == PrivilegedHelperState::Ready
+        || _privilegedHelperState == PrivilegedHelperState::NeedsApproval
+        || _privilegedHelperState == PrivilegedHelperState::Unavailable)
+        return {};
+    if (failure.isEmpty())
+        failure = tr("the helper still did not respond.");
+    return tr("The privileged helper could not be repaired: %1").arg(failure);
 }
 
 void ImageWriter::_handleSetupException(const char* what)

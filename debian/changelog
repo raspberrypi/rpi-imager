@@ -32,6 +32,11 @@ rpi-imager (2.1.0~rc4-1) UNRELEASED; urgency=high
     - The loop device that Raspberry Pi OS swaps to (origin:rpi-swap) is no
       longer offered when "Exclude system drives" is unticked, and the
       helper refuses to write to it.
+  * macOS:
+    - A helper that macOS has enabled but is not starting, as can follow
+      replacing one version of Imager with another, is registered again
+      automatically. If that fails, Imager says so and offers to retry,
+      rather than asking for an approval already given.
 
  -- Tom Dewey <tom.dewey@raspberrypi.com>  Fri, 04 Dec 2026 16:51:16 +0000
 

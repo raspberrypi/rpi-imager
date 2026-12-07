@@ -93,7 +93,8 @@ public:
         NeedsInstall,     // SMAppService not yet registered for this app
         NeedsApproval,    // registered but user must approve in Settings
         Unavailable,      // platform doesn't support this (< macOS 13, etc.)
-        Unknown           // initial; queried lazily on first probe
+        Unknown,          // initial; queried lazily on first probe
+        NeedsRepair       // enabled, but macOS cannot start it
     };
     Q_ENUM(PrivilegedHelperState)
 
@@ -680,6 +681,8 @@ public:
     /* Register (macOS) or start (Windows, Linux) the helper, so the
        system asks the user to allow it. Returns why it failed, or "". */
     Q_INVOKABLE QString installPrivilegedHelper();
+    /* Registers the helper afresh. Empty on success, else why not. */
+    Q_INVOKABLE QString repairPrivilegedHelper();
 
     /* Get access to performance stats for instrumentation */
     PerformanceStats* performanceStats() { return _performanceStats; }
@@ -840,6 +843,7 @@ protected:
     EjectState _ejectState = EjectState::EjectIdle;
     QThread *_manualEjectThread = nullptr;
     PrivilegedHelperState _privilegedHelperState = PrivilegedHelperState::Unknown;
+    bool _helperRepairTried = false;
     bool _cancelledDueToDeviceRemoval;
     HWListModel _hwlist;
     OSListModel _oslist;
