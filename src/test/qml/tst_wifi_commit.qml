@@ -371,16 +371,16 @@ TestCase {
     }
 
     function test_wpa3_allows_a_passphrase_longer_than_wpa2() {
-        var long = ""
-        while (long.length < 128) long += "Correct horse "
-        long = long.substring(0, 128)
-        enter("Pi Towers", long)
+        var passphrase = ""
+        while (passphrase.length < 128) passphrase += "Correct horse "
+        passphrase = passphrase.substring(0, 128)
+        enter("Pi Towers", passphrase)
         verify(!step.nextButtonEnabled, "WPA2/WPA3 stops at 63")
 
         tab("wifiWpa3Tab").clicked()
         verify(step.nextButtonEnabled, "WPA3 only takes 128")
         step.nextClicked()
-        compare(fakeContainer.customizationSettings.wifiPassword, long)
+        compare(fakeContainer.customizationSettings.wifiPassword, passphrase)
     }
 
     function test_wpa3_stops_at_128_characters() {
