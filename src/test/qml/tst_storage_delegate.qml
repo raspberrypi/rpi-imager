@@ -30,6 +30,7 @@ TestCase {
         property var overlayRootRef: testCase
         property string networkInfoText: ""
         property string selectedStorageName: ""
+        property string selectedStorageDevice: ""
         property bool targetIsFastboot: false
     }
 
@@ -304,5 +305,38 @@ TestCase {
         wait(150)
         compare(containerStub.selectedStorageName, "",
                 "the refusal cannot depend on the mouse being the one asking")
+    }
+
+    // -- Coming back to the step ---------------------------------------------
+
+    function rebuildStep() {
+        step.destroy()
+        step = stepComponent.createObject(testCase)
+        verify(step, "the step was rebuilt")
+        waitForRendering(step)
+        return list()
+    }
+
+    function test_the_chosen_drive_is_shown_again_after_going_back() {
+        // Same name twice: the row is found by device.
+        var l = populate([card({ device: "/dev/sda", description: "Twin" }),
+                          card({ device: "/dev/sdb", description: "Twin" })])
+        mouseClick(rowAt(l, 1))
+        verify(step.nextButtonEnabled)
+
+        l = rebuildStep()
+        verify(step.nextButtonEnabled, "Next is enabled by the remembered choice")
+        tryCompare(l, "currentIndex", 1, 3000, "and the list shows which drive that is")
+        compare(step.chosenDevice, "/dev/sdb")
+    }
+
+    function test_no_drive_is_shown_chosen_when_none_is_remembered() {
+        var l = populate([card({ device: "/dev/sda", description: "Twin" })])
+        mouseClick(rowAt(l, 0))
+        containerStub.selectedStorageName = ""
+
+        l = rebuildStep()
+        verify(!step.nextButtonEnabled)
+        compare(l.currentIndex, -1)
     }
 }

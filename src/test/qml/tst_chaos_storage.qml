@@ -61,6 +61,7 @@ TestCase {
         property bool disableWarnings: false
         property var overlayRootRef: overlayRoot
         property string selectedStorageName: ""
+        property string selectedStorageDevice: ""
         property bool targetIsFastboot: false
     }
 
