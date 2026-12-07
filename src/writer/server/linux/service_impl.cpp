@@ -37,6 +37,7 @@
 #include <mutex>
 #include <thread>
 #include <algorithm>
+#include <cerrno>
 #include <cstdint>
 #include <limits>
 #include <cstring>
@@ -60,6 +61,7 @@ constexpr std::uint32_t kProtocolVersion = wire::kProtocolVersion;
 constexpr std::size_t kMaxSyncChunk = 8u * 1024 * 1024;
 // Under the client's kHardTimeoutSeconds, so the helper answers first.
 constexpr auto kPrepareTimeout = std::chrono::seconds(110);
+constexpr int kAcceptTimeoutMs = 30000;
 
 constexpr std::uint64_t kMaxSessionBytesWritten = 64ull * 1024 * 1024 * 1024;
 
@@ -1014,9 +1016,18 @@ int RpiImagerWriterServiceMainLinux(int argc, char** argv) {
         return 1;
     }
 
-    const int client_fd = ::accept(listen_fd, nullptr, nullptr);
+    // The client connects as soon as pkexec starts us; without a limit a
+    // helper whose client died would stay running as root.
+    struct pollfd waiting {listen_fd, POLLIN, 0};
+    int ready;
+    do {
+        ready = ::poll(&waiting, 1, kAcceptTimeoutMs);
+    } while (ready < 0 && errno == EINTR);
+    const int client_fd = ready > 0 ? ::accept(listen_fd, nullptr, nullptr) : -1;
     ::close(listen_fd);
     if (client_fd < 0) {
+        helperLog("no client connected");
+        ::unlink(socket_path.c_str());
         return 1;
     }
 

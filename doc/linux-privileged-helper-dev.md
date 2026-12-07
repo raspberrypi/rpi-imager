@@ -70,6 +70,8 @@ Uses `LinuxEmbeddedBackend` in-process; no helper process.
   refuse if that file or any folder above it belongs to another user or is
   writable by others. A sticky folder such as `/tmp` is accepted, as is a
   group that is the user's alone. POSIX ACLs are not examined.
+- **Not a client that never arrives.** It exits if nothing connects within
+  30 seconds.
 - **Polkit authorises each launch** (`auth_admin`, not `auth_admin_keep`).
 
 ## Diagnostics

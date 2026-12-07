@@ -9,6 +9,8 @@ rpi-imager (2.1.0~rc4-1) UNRELEASED; urgency=high
       Tikhonov.
     - Linux: Imager will not be run as root from a file or folder that
       another user could change, such as an AppImage in a shared folder.
+    - Linux: the helper exits if no client connects within 30 seconds,
+      instead of waiting as root indefinitely.
     - Windows: the helper accepts only \\.\PhysicalDriveN, refuses the disk
       Windows is on, and admits only the user who launched it.
     - macOS: the helper refuses clients without the hardened runtime, bounds
