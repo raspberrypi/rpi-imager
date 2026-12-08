@@ -28,6 +28,8 @@ rpi-imager (2.1.0~rc4-1) UNRELEASED; urgency=high
     - Changing the board or OS forgets everything chosen for the last one,
       the writer's target included, and two images with one name count as
       different. Starting over leaves nothing behind.
+    - The Wi-Fi security tabs show the selected one in solid red whatever
+      has focus; keyboard focus is an outline.
   * Linux:
     - The loop device that Raspberry Pi OS swaps to (origin:rpi-swap) is no
       longer offered when "Exclude system drives" is unticked, and the

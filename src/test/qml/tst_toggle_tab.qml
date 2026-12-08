@@ -141,4 +141,36 @@ TestCase {
         t.active = false
         compare(t.Accessible.name, "Secure")
     }
+
+    // -- What a sighted user is shown ---------------------------------------
+
+    function test_focus_does_not_change_which_tab_looks_selected() {
+        const on = create({ text: "Secure", active: true })
+        const off = create({ text: "Open", active: false })
+        const onFill = on.background.color
+        const offFill = off.background.color
+        verify(!Qt.colorEqual(onFill, offFill))
+
+        on.forceActiveFocus()
+        verify(Qt.colorEqual(on.background.color, onFill))
+        off.forceActiveFocus()
+        verify(off.activeFocus)
+        verify(Qt.colorEqual(off.background.color, offFill))
+        verify(Qt.colorEqual(on.background.color, onFill))
+    }
+
+    function test_the_outline_is_for_the_keyboard() {
+        const t = create({ text: "Secure", active: true })
+        const outline = findChild(t, "focusOutline")
+        verify(outline)
+
+        // As a step does on loading: focused, with nothing drawn.
+        t.forceActiveFocus()
+        verify(t.activeFocus)
+        verify(!outline.visible)
+
+        t.focus = false
+        t.forceActiveFocus(Qt.TabFocusReason)
+        verify(outline.visible)
+    }
 }
