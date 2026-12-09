@@ -373,11 +373,20 @@ QString passGivenToImagerCustom(const QString &passphrase, const QByteArray &mar
     body.replace(QStringLiteral("   ") + fake + QStringLiteral(" set_wlan"),
                  QStringLiteral("   sh ") + fake + QStringLiteral(" set_wlan"));
 
+    // Run from a file, as on the Pi. Through -c the body is a command-line
+    // argument, and the MSYS runtime unescapes \\ in it before sh starts.
+    const QString bodyFile = dir.filePath(QStringLiteral("body.sh"));
+    {
+        QFile f(bodyFile);
+        REQUIRE(f.open(QIODevice::WriteOnly));
+        f.write(body.toUtf8());
+    }
+
     QProcess sh;
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("PASSOUT"), out);
     sh.setProcessEnvironment(env);
-    sh.start(shell, {QStringLiteral("-c"), body});
+    sh.start(shell, {bodyFile});
     INFO(body.toStdString());
     REQUIRE(sh.waitForFinished(10000));
     REQUIRE(sh.exitStatus() == QProcess::NormalExit);
