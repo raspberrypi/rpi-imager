@@ -1972,6 +1972,12 @@ void DownloadThread::_closeFiles()
                 .arg(static_cast<qulonglong>(hss.bytes_written))
                 .arg(static_cast<qulonglong>(hss.duration_ms))
                 .arg(latencyBuckets);
+            if (!hss.open_device_detail.empty()) {
+                meta += QString("; openDeviceUs:%1; openDevice:%2")
+                    .arg(static_cast<qulonglong>(hss.open_device_us))
+                    .arg(QString::fromStdString(hss.open_device_detail));
+            }
+            qDebug() << "Helper session summary:" << meta;
             emit eventHelperSessionSummary(
                 static_cast<quint32>(hss.duration_ms), meta);
         }

@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstdint>
 #include <limits>
+#include <string>
 
 namespace rpi_imager::writer {
 
@@ -22,6 +23,9 @@ public:
     void recordFsync(std::chrono::steady_clock::duration duration);
     void recordPrepareDevice(std::chrono::steady_clock::duration duration);
     void recordHashDevice(std::chrono::steady_clock::duration duration);
+    // Once, from the dispatch thread before any writer thread starts, so the
+    // detail needs no lock. `detail` is comma-separated key=value pairs.
+    void recordOpenDevice(std::chrono::steady_clock::duration duration, std::string detail);
 
     void fillSessionStats(rpi_imager::privileged::proto::SessionStats& stats,
                           std::uint64_t bytes_written,
@@ -49,6 +53,8 @@ private:
     std::atomic<std::uint32_t> fsync_count_{0};
     std::atomic<std::uint64_t> prepare_device_us_{0};
     std::atomic<std::uint64_t> hash_device_us_{0};
+    std::uint64_t open_device_us_ = 0;
+    std::string open_device_detail_;
     std::array<std::atomic<std::uint64_t>, kLatencyBucketUpperUs.size()> latency_buckets_{};
 };
 

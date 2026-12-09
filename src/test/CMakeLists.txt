@@ -354,6 +354,16 @@ if(UNIX AND NOT APPLE)
     rpi_discover_tests(linux_embedded_backend_test)
 endif()
 
+add_executable(session_telemetry_test session_telemetry_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../writer/server/session_telemetry.cpp)
+target_include_directories(session_telemetry_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+    ${CMAKE_CURRENT_SOURCE_DIR}/../privileged_io
+    ${CMAKE_CURRENT_SOURCE_DIR}/../writer/server)
+target_link_libraries(session_telemetry_test PRIVATE Catch2::Catch2WithMain privileged_io)
+target_compile_features(session_telemetry_test PRIVATE cxx_std_20)
+rpi_discover_tests(session_telemetry_test)
+
 add_custom_target(test_privileged_writer_inprocess
     COMMAND privileged_writer_inprocess_test
     DEPENDS privileged_writer_inprocess_test

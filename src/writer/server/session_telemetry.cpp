@@ -4,6 +4,7 @@
 #include "session_telemetry.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace rpi_imager::writer {
 
@@ -55,6 +56,13 @@ void SessionTelemetry::recordHashDevice(std::chrono::steady_clock::duration dura
     const auto us = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::microseconds>(duration).count());
     hash_device_us_.store(us);
+}
+
+void SessionTelemetry::recordOpenDevice(std::chrono::steady_clock::duration duration,
+                                        std::string detail) {
+    open_device_us_ = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(duration).count());
+    open_device_detail_ = std::move(detail);
 }
 
 void SessionTelemetry::fillSessionStats(
@@ -110,6 +118,14 @@ void SessionTelemetry::fillSessionStats(
     add_event("helper.prepareDevice", prep_us);
     add_event("helper.fsync", fsync_us);
     add_event("helper.hashDevice", hash_us);
+    // Recorded even when quick: the detail is the point.
+    if (!open_device_detail_.empty()) {
+        auto* ev = stats.add_events();
+        ev->set_type("helper.openDevice");
+        ev->set_duration_ms((open_device_us_ + 500) / 1000);
+        ev->set_success(true);
+        ev->set_metadata(open_device_detail_);
+    }
 
     (void)session_start;
     (void)fsync_count_;

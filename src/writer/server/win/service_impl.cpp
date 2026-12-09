@@ -318,15 +318,26 @@ proto::ErrorInfo Helper::handleOpenSession(const std::string& payload, std::stri
     const std::uint64_t id = next_id_++;
     auto it = sessions_.try_emplace(id).first;
     it->second.fops = std::make_shared<rpi_imager::WindowsFileOperations>();
+    const auto opening = std::chrono::steady_clock::now();
     const FileError e = it->second.fops->OpenDevice(req.device_path());
+    const auto opened = std::chrono::steady_clock::now();
     // Released once the drive is open, as the in-process path does (#1665).
     releaseHeldVolumes(req.device_path());
     if (e != FileError::kSuccess) {
         sessions_.erase(it);
         return fail(mapFileError(e), "OpenDevice failed for " + req.device_path());
     }
-    (void)win_maint::holdVolumesOf(
+    const auto hold = win_maint::holdVolumesOf(
         win_maint::physicalDriveNumber(req.device_path()), it->second.volumes);
+    const auto held = std::chrono::steady_clock::now();
+    const auto ms = [](std::chrono::steady_clock::duration d) {
+        return std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(d).count());
+    };
+    it->second.telemetry.recordOpenDevice(
+        held - opening,
+        "open_ms=" + ms(opened - opening) + ",hold_ms=" + ms(held - opened)
+            + ",volumes=" + std::to_string(hold.found) + ",held=" + std::to_string(hold.held)
+            + ",lock_error=" + std::to_string(hold.lock_error));
     it->second.bulk_writer.start(it->second.fops.get(), outbound_);
 
     proto::SessionId sid;

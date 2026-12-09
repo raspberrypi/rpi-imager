@@ -39,6 +39,9 @@ inline FileOperations::HelperSessionStats helperSessionStatsFromProto(
             hss.prepare_device_us = ev.duration_ms() * 1000ull;
         } else if (ev.type() == "helper.hashDevice") {
             hss.hash_device_us = ev.duration_ms() * 1000ull;
+        } else if (ev.type() == "helper.openDevice") {
+            hss.open_device_us = ev.duration_ms() * 1000ull;
+            hss.open_device_detail = ev.metadata();
         }
     }
     return hss;
