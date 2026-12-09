@@ -39,6 +39,10 @@ rpi-imager (2.1.0~rc4-1) UNRELEASED; urgency=high
       replacing one version of Imager with another, is registered again
       automatically. If that fails, Imager says so and offers to retry,
       rather than asking for an approval already given.
+    - Imager asks for Location permission again, without which macOS
+      withholds the Wi-Fi network name, so the Wi-Fi step fills in the
+      network, offers its password from the keychain and detects a
+      WPA3-only network. Not asked since September 2025.
 
  -- Tom Dewey <tom.dewey@raspberrypi.com>  Fri, 04 Dec 2026 16:51:16 +0000
 

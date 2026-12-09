@@ -150,9 +150,11 @@ if [ -n "$SIGNING_IDENTITY" ] && [ "$SIGNING_IDENTITY" != "NONE" ] && [ "$SIGNIN
     # Sign the main app bundle
     echo "Signing main app bundle: $DMG_APP_PATH"
     
-    # Sign without entitlements to avoid provisioning profile requirements
-    echo "Signing without entitlements to avoid taskgated provisioning profile issues"
-    CODESIGN_CMD=(codesign --force --verify --verbose --sign "$SIGNING_IDENTITY" --timestamp --options runtime "$DMG_APP_PATH")
+    # Location alone: the hardened runtime withholds it otherwise, and with
+    # it the Wi-Fi network name. It needs no provisioning profile; the
+    # entitlements that do are still left out.
+    CODESIGN_CMD=(codesign --force --verify --verbose --sign "$SIGNING_IDENTITY" --timestamp --options runtime
+                  --entitlements "@CMAKE_CURRENT_SOURCE_DIR@/mac/rpi-imager.entitlements" "$DMG_APP_PATH")
     
     "${CODESIGN_CMD[@]}" || {
         echo "Error: Failed to sign main app bundle"
