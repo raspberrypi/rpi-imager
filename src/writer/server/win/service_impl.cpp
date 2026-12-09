@@ -206,6 +206,14 @@ struct Session {
     // An incremental hash between its begin and finish chunks.
     std::unique_ptr<Sha256> hash;
     std::chrono::steady_clock::duration hash_time{};
+    // Held for the whole write: Windows remounts an unlocked volume on its
+    // next access, however recently it was dismounted.
+    std::vector<void*> volumes;
+
+    Session() = default;
+    Session(const Session&) = delete;
+    Session& operator=(const Session&) = delete;
+    ~Session() { win_maint::releaseVolumes(volumes); }
 };
 
 // Owns the privileged session state for one connected client. The dispatch
@@ -317,6 +325,8 @@ proto::ErrorInfo Helper::handleOpenSession(const std::string& payload, std::stri
         sessions_.erase(it);
         return fail(mapFileError(e), "OpenDevice failed for " + req.device_path());
     }
+    (void)win_maint::holdVolumesOf(
+        win_maint::physicalDriveNumber(req.device_path()), it->second.volumes);
     it->second.bulk_writer.start(it->second.fops.get(), outbound_);
 
     proto::SessionId sid;

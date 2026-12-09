@@ -38,6 +38,18 @@ bool isSystemDisk(int drive_number);
 Result cleanDisk(const std::string& device_path, std::vector<void*>& held);
 void releaseVolumes(std::vector<void*>& held);
 
+// Locks and dismounts every volume on the disk into `held`, found by
+// volume name rather than drive letter. Removable media without a partition
+// table appears as one letterless volume spanning the whole disk; once
+// mounted, Windows refuses raw writes to any sector of it.
+struct HoldResult {
+    unsigned found = 0;
+    unsigned held = 0;
+    // Of the last failed lock attempt, even one later retried; 0 if none.
+    std::int32_t lock_error = 0;
+};
+HoldResult holdVolumesOf(int drive_number, std::vector<void*>& held);
+
 // Re-reads the partition table and waits for the volumes to come online.
 Result rescanDisk(const std::string& device_path);
 

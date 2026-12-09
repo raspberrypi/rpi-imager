@@ -348,6 +348,68 @@ void releaseVolumes(std::vector<void*>& held) {
     held.clear();
 }
 
+HoldResult holdVolumesOf(int drive_number, std::vector<void*>& held) {
+    HoldResult result;
+    // Short, unlike lockVolume(): this runs on every open, fixed disks too.
+    const auto tryLock = [&result](HANDLE volume) {
+        DWORD bytesReturned = 0;
+        for (int attempt = 0, delayMs = 50; attempt < 4; ++attempt, delayMs *= 2) {
+            if (DeviceIoControl(volume, FSCTL_LOCK_VOLUME, nullptr, 0, nullptr, 0,
+                                &bytesReturned, nullptr)) {
+                return true;
+            }
+            result.lock_error = static_cast<std::int32_t>(GetLastError());
+            Sleep(static_cast<DWORD>(delayMs));
+        }
+        return false;
+    };
+
+    wchar_t name[MAX_PATH];
+    HANDLE find = FindFirstVolumeW(name, MAX_PATH);
+    if (find == INVALID_HANDLE_VALUE) {
+        return result;
+    }
+    do {
+        // CreateFileW opens the volume, not its root directory, without the slash.
+        std::wstring path(name);
+        if (!path.empty() && path.back() == L'\\') {
+            path.pop_back();
+        }
+        HANDLE volume = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                    OPEN_EXISTING, 0, nullptr);
+        if (volume == INVALID_HANDLE_VALUE) {
+            continue;
+        }
+        if (deviceNumberFromHandle(volume) != static_cast<ULONG>(drive_number)) {
+            CloseHandle(volume);
+            continue;
+        }
+        ++result.found;
+        DWORD bytesReturned = 0;
+        bool locked = DeviceIoControl(volume, FSCTL_LOCK_VOLUME, nullptr, 0, nullptr, 0,
+                                      &bytesReturned, nullptr) != FALSE;
+        if (!locked) {
+            result.lock_error = static_cast<std::int32_t>(GetLastError());
+        }
+        // Forced if unlocked, which invalidates whatever holds the volume
+        // open. Waiting for that to let go costs seconds; the volume is about
+        // to be overwritten anyway.
+        (void)dismountVolume(volume);
+        if (!locked) {
+            locked = tryLock(volume);
+        }
+        if (locked) {
+            held.push_back(volume);
+            ++result.held;
+        } else {
+            CloseHandle(volume);
+        }
+    } while (FindNextVolumeW(find, name, MAX_PATH));
+    FindVolumeClose(find);
+    return result;
+}
+
 // Port of DiskpartUtil::rescanDisk.
 Result rescanDisk(const std::string& device_path) {
     g_last_error = 0;
