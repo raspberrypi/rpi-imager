@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <atomic>
 #include "downloadthread.h"
+#include "privileged_io/privileged_writer.h"
 
 #include <QSet>
 #include <thread>
@@ -238,6 +239,34 @@ TEST_CASE("DownloadThread reports itself as an image writer", "[download]")
     // The base class writes images; DownloadExtractThread overrides this.
     // It decides whether the destination is opened as a device at all.
     CHECK(dt.isImage());
+}
+
+TEST_CASE("A refused location says where Imager is and what to do", "[download]")
+{
+    namespace proto = rpi_imager::privileged::proto;
+    const QString text = DownloadThread::helperFailureText(
+        proto::ERROR_HELPER_UNSAFE_LOCATION, "/srv/share is writable by everyone");
+
+    CHECK(text.contains("other people on this computer can change"));
+    CHECK(text.contains("Nothing has been written"));
+    CHECK(text.contains("your home folder"));
+    CHECK(text.contains("/srv/share is writable by everyone"));
+    CHECK_FALSE(text.contains("unmount", Qt::CaseInsensitive));
+}
+
+TEST_CASE("Helper failures are not reported as a busy disk", "[download]")
+{
+    namespace proto = rpi_imager::privileged::proto;
+    CHECK(DownloadThread::helperFailureText(proto::ERROR_HELPER_INSTALL_REJECTED, "")
+              .contains("not given permission"));
+    CHECK(DownloadThread::helperFailureText(proto::ERROR_DEVICE_DISCONNECTED, "")
+              .contains("stopped unexpectedly"));
+#ifndef Q_OS_DARWIN
+    CHECK(DownloadThread::helperFailureText(proto::ERROR_HELPER_NOT_INSTALLED, "pkexec missing")
+              .contains("could not start"));
+#endif
+    // A busy disk is the caller's own message.
+    CHECK(DownloadThread::helperFailureText(proto::ERROR_DEVICE_BUSY, "").isEmpty());
 }
 
 // ---------------------------------------------------------------------------

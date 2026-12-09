@@ -48,6 +48,7 @@ enum ErrorCode {
   ERROR_HELPER_INSTALL_REJECTED = 11;
   ERROR_HELPER_DISABLED = 12;
   ERROR_HELPER_VERSION_MISMATCH = 13;
+  ERROR_HELPER_UNSAFE_LOCATION = 14;     // another user could replace it
 
   // Device access
   ERROR_DEVICE_NOT_FOUND = 20;

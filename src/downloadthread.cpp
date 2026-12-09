@@ -67,6 +67,35 @@ using rpi_imager::TimeoutDefaults::kCriticalMemoryMB;
 
 QByteArray DownloadThread::_proxy;
 
+QString DownloadThread::helperFailureText(int code, const QString &detail)
+{
+    namespace proto = rpi_imager::privileged::proto;
+    switch (code) {
+    case proto::ERROR_HELPER_INSTALL_REJECTED:
+        return tr("Raspberry Pi Imager was not given permission to write to "
+                  "the storage device. Nothing has been written.");
+    case proto::ERROR_DEVICE_DISCONNECTED:
+        return tr("The part of Raspberry Pi Imager that writes to storage "
+                  "devices stopped unexpectedly. Nothing has been written.");
+    case proto::ERROR_HELPER_UNSAFE_LOCATION:
+        return tr("Raspberry Pi Imager is in a folder that other people on this "
+                  "computer can change, so it will not ask for permission to write "
+                  "to storage devices. Nothing has been written.\n\n"
+                  "Move Raspberry Pi Imager to a folder only you can change, such as "
+                  "your home folder, and try again.\n\n"
+                  "Detail: %1").arg(detail);
+#ifndef Q_OS_DARWIN
+    // macOS has a dialog for this, opened by the caller.
+    case proto::ERROR_HELPER_NOT_INSTALLED:
+        return tr("Raspberry Pi Imager could not start the part of itself that "
+                  "writes to storage devices. Nothing has been written.\n\n"
+                  "Detail: %1").arg(detail);
+#endif
+    default:
+        return {};
+    }
+}
+
 QString DownloadThread::bottleneckStatusText(BottleneckState state)
 {
     // Translated in the ImageWriter context, deliberately. These four strings
@@ -289,18 +318,13 @@ bool DownloadThread::_openAndPrepareDevice()
             qDebug() << "Unmount failed:"
                      << QString::fromStdString(unmountResult.error.detail())
                      << "(code" << unmountResult.error.code() << ")";
-            // The first privileged call is this one, so a refused or
-            // dismissed password prompt surfaces here, not as a busy disk.
-            if (unmountResult.error.code()
-                    == rpi_imager::privileged::proto::ERROR_HELPER_INSTALL_REJECTED) {
-                emit error(tr("Raspberry Pi Imager was not given permission to write to "
-                              "the storage device. Nothing has been written."));
-                return false;
-            }
-            if (unmountResult.error.code()
-                    == rpi_imager::privileged::proto::ERROR_DEVICE_DISCONNECTED) {
-                emit error(tr("The part of Raspberry Pi Imager that writes to storage "
-                              "devices stopped unexpectedly. Nothing has been written."));
+            // The first privileged call is this one, so a refused prompt or
+            // a helper that never started surfaces here, not as a busy disk.
+            const QString helperText = helperFailureText(
+                unmountResult.error.code(),
+                QString::fromStdString(unmountResult.error.detail()));
+            if (!helperText.isEmpty()) {
+                emit error(helperText);
                 return false;
             }
 #ifdef Q_OS_DARWIN

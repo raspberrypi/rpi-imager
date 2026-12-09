@@ -239,9 +239,7 @@ bool ensureConnectedImpl(LinuxPolkitBackend::State* st, proto_ns::ErrorInfo& err
     // Asked before the password is: the helper checks again, as root.
     if (const std::string fault = linux_elevation::elevationPathFault(helper, ::geteuid());
         !fault.empty()) {
-        err = makeError(proto_ns::ERROR_HELPER_NOT_INSTALLED,
-                        "Not running " + helper + " as root: " + fault
-                            + ". Move Imager to a folder only you can change.");
+        err = makeError(proto_ns::ERROR_HELPER_UNSAFE_LOCATION, fault);
         return false;
     }
     if (!appimage.empty()) {

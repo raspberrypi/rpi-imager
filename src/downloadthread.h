@@ -49,6 +49,9 @@ public:
      * them after the wrong one.
      */
     static QString bottleneckStatusText(BottleneckState state);
+    // What the user is told when the first privileged call, the unmount,
+    // fails. Empty for a failure with nothing more specific to say.
+    static QString helperFailureText(int code, const QString &detail);
 
     /*
      * Constructor
