@@ -59,6 +59,19 @@ rpi-imager (2.1.0-1) unstable; urgency=high
     - Before copying the Wi-Fi password from the keychain, Imager says that
       macOS will ask for an administrator name and password, not Touch ID,
       and that No means typing it.
+  * Performance data, in full; the change shipped in 2.1.0-rc3:
+    - Drive preparation timings no longer include starting the privileged
+      helper. The first step to need it, the disk clean on Windows or the
+      unmount on Linux, absorbed the launch, elevation prompt included, and
+      could report seconds of work it never did.
+    - The launch is reported as a new helperLaunch event. On Windows its
+      metadata separates the elevation sequence, the user's decision
+      included, from the helper's own start-up.
+    - driveAuthorization times only the device open. It previously ran from
+      the start of drive preparation, so it included the disk clean.
+    - driveOpen is the whole of drive preparation, less any helper launch.
+    - The analysis script charts helperLaunch and driveAuthorization, and
+      the performance README documents both.
 
  -- Tom Dewey <tom.dewey@raspberrypi.com>  Wed, 09 Dec 2026 13:25:36 +0000
 
