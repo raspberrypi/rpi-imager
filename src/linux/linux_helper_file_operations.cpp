@@ -1013,6 +1013,9 @@ FileError LinuxHelperFileOperations::PrepareDevice(std::uint64_t /*device_size*/
     if (!r.ok) {
         FileOperationsLog("LinuxHelperFileOperations: prepareDevice failed: "
                           + r.error.detail());
+        std::lock_guard<std::mutex> lk(state_->first_error_mutex);
+        state_->first_error_detail = r.error.detail();
+        state_->first_error_kerrno = r.error.kernel_errno();
         return FileError::kWriteError;
     }
 

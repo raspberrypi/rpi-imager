@@ -410,7 +410,9 @@ proto::ErrorInfo Helper::handlePrepareDevice(const std::string& payload, std::st
     const FileError e = job->result;
     const auto t1 = std::chrono::steady_clock::now();
     if (e != FileError::kSuccess) {
-        return fail(mapFileError(e), "PrepareDevice failed");
+        proto::ErrorInfo err = fail(mapFileError(e), "PrepareDevice failed");
+        err.set_kernel_errno(s->fops->GetLastErrorCode());
+        return err;
     }
     s->telemetry.recordPrepareDevice(t1 - t0);
     return ok();
