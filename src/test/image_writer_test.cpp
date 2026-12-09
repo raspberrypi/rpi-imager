@@ -8613,12 +8613,9 @@ Drivelist::DeviceDescriptor removable(const std::string &device,
 // ══════════════════════════════════════════════════════════════
 // What the drive list reports about a drive
 //
-// Two things read out of it decide what happens to hardware.
-//
-// The child devices are the partitions unmounted before a write. Looked up
-// against the wrong drive they are the wrong partitions -- either the user's
-// own filesystems get unmounted, or the ones on the card do not and the
-// write fails on a busy device.
+// A listed drive's details are what the user picks it by. A drive letter that
+// comes or goes while the drive stays plugged in has to show, or the chooser
+// names a drive by a letter it no longer has.
 //
 // The rpiboot chip list is what marks a board as attached in the chooser.
 // Reported on every poll it makes the chooser churn; not de-duplicated, one
@@ -8626,12 +8623,17 @@ Drivelist::DeviceDescriptor removable(const std::string &device,
 
 namespace {
 
-Drivelist::DeviceDescriptor removableWithChildren(
-    const std::string &device, const std::vector<std::string> &children)
+Drivelist::DeviceDescriptor mountedAt(const std::string &device,
+                                      const std::vector<std::string> &mountpoints)
 {
     Drivelist::DeviceDescriptor d = removable(device, "A card reader");
-    d.childDevices = children;
+    d.mountpoints = mountpoints;
     return d;
+}
+
+QStringList mountpointsShown(const DriveListModel &drives, int row)
+{
+    return drives.data(drives.index(row), DriveListModel::mountpointsRole).toStringList();
 }
 
 // The model keys a board on its USB port path, so a caller that means two
@@ -8650,42 +8652,46 @@ Drivelist::DeviceDescriptor rpibootDevice(const std::string &device,
 
 } // namespace
 
-TEST_CASE("A drive's partitions are the ones reported for it",
-          "[drivelist]")
+TEST_CASE("A listed drive that gains a mount point shows it", "[drivelist]")
 {
     DriveListModel drives;
-    drives.processDriveList({
-        removableWithChildren("/dev/sdb", {"/dev/sdb1", "/dev/sdb2"}),
-        removableWithChildren("/dev/sdc", {"/dev/sdc1"}),
-    });
+    drives.processDriveList({ mountedAt("/dev/sdb", {}) });
+    rpi_test::SignalLog changed(&drives, &DriveListModel::dataChanged);
+    rpi_test::SignalLog removed(&drives, &DriveListModel::deviceRemoved);
 
-    CHECK(drives.getChildDevices(QStringLiteral("/dev/sdb"))
-          == QStringList{QStringLiteral("/dev/sdb1"), QStringLiteral("/dev/sdb2")});
-    CHECK(drives.getChildDevices(QStringLiteral("/dev/sdc"))
-          == QStringList{QStringLiteral("/dev/sdc1")});
+    drives.processDriveList({ mountedAt("/dev/sdb", {"/media/card"}) });
+
+    REQUIRE(drives.rowCount() == 1);
+    CHECK(mountpointsShown(drives, 0) == QStringList{QStringLiteral("/media/card")});
+    REQUIRE(changed.count() == 1);
+    CHECK(changed.at(0).at(0).toModelIndex().row() == 0);
+    CHECK(removed.isEmpty());
 }
 
-TEST_CASE("A drive that is not in the list has no partitions", "[drivelist]")
+TEST_CASE("A listed drive that loses its mount point stops showing it", "[drivelist]")
 {
-    // Rather than the first drive's, or whatever the loop happened to leave
-    // behind. The caller unmounts what comes back from here.
     DriveListModel drives;
-    drives.processDriveList({
-        removableWithChildren("/dev/sdb", {"/dev/sdb1"}),
-    });
+    drives.processDriveList({ mountedAt("/dev/sdb", {"/media/card"}) });
 
-    CHECK(drives.getChildDevices(QStringLiteral("/dev/sdz")).isEmpty());
-    CHECK(drives.getChildDevices(QString()).isEmpty());
-    CHECK(drives.getChildDevices(QStringLiteral("/dev/sdb1")).isEmpty());
+    drives.processDriveList({ mountedAt("/dev/sdb", {}) });
+
+    REQUIRE(drives.rowCount() == 1);
+    CHECK(mountpointsShown(drives, 0).isEmpty());
 }
 
-TEST_CASE("A drive with no partitions reports none", "[drivelist]")
+TEST_CASE("Only the drive whose details moved is reported as changed", "[drivelist]")
 {
-    // A blank card. Not an error, and not somebody else's partitions.
     DriveListModel drives;
-    drives.processDriveList({ removableWithChildren("/dev/sdb", {}) });
+    drives.processDriveList({ mountedAt("/dev/sdb", {}), mountedAt("/dev/sdc", {}) });
+    rpi_test::SignalLog changed(&drives, &DriveListModel::dataChanged);
 
-    CHECK(drives.getChildDevices(QStringLiteral("/dev/sdb")).isEmpty());
+    drives.processDriveList({ mountedAt("/dev/sdb", {}), mountedAt("/dev/sdc", {"/media/c"}) });
+    drives.processDriveList({ mountedAt("/dev/sdb", {}), mountedAt("/dev/sdc", {"/media/c"}) });
+
+    REQUIRE(changed.count() == 1);
+    CHECK(changed.at(0).at(0).toModelIndex().row() == 1);
+    CHECK(mountpointsShown(drives, 0).isEmpty());
+    CHECK(mountpointsShown(drives, 1) == QStringList{QStringLiteral("/media/c")});
 }
 
 TEST_CASE("An attached board's chip is reported once", "[drivelist]")

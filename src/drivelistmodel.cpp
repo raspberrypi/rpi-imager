@@ -10,6 +10,7 @@
 #include "rpiboot/rpiboot_scanner.h"
 #include <QSet>
 #include <QDebug>
+#include <iterator>
 
 DriveListModel::DriveListModel(QObject *parent)
     : QAbstractListModel(parent)
@@ -115,6 +116,7 @@ void DriveListModel::processDriveList(std::vector<Drivelist::DeviceDescriptor> l
         QString fastbootStorageType;
     };
     QList<NewDriveInfo> drivesToAdd;
+    QList<NewDriveInfo> drivesToUpdate;
 
     for (const auto &i : l)
     {
@@ -181,41 +183,49 @@ void DriveListModel::processDriveList(std::vector<Drivelist::DeviceDescriptor> l
         QString deviceNamePlusSize = QString::fromStdString(i.uniqueKey());
         drivesInNewList.insert(deviceNamePlusSize);
 
-        if (!_drivelist.contains(deviceNamePlusSize))
+        // Mark virtual disks as system drives to trigger confirmation dialog
+        const bool isSystemOverride = i.isSystem || i.isVirtual;
+
+        // Treat NVMe drives like SCSI for icon purposes
+        QString busType = QString::fromStdString(i.busType);
+        QString devicePath = QString::fromStdString(i.device);
+        bool isNvme = (busType.compare("NVME", Qt::CaseInsensitive) == 0) || devicePath.startsWith("/dev/nvme");
+        bool isScsiForIcon = i.isSCSI || isNvme;
+
+        // Convert child devices (APFS volumes on macOS) to QStringList
+        QStringList childDevices;
+        for (const auto &s : i.childDevices)
         {
-            // Mark virtual disks as system drives to trigger confirmation dialog
-            const bool isSystemOverride = i.isSystem || i.isVirtual;
-
-            // Treat NVMe drives like SCSI for icon purposes
-            QString busType = QString::fromStdString(i.busType);
-            QString devicePath = QString::fromStdString(i.device);
-            bool isNvme = (busType.compare("NVME", Qt::CaseInsensitive) == 0) || devicePath.startsWith("/dev/nvme");
-            bool isScsiForIcon = i.isSCSI || isNvme;
-
-            // Convert child devices (APFS volumes on macOS) to QStringList
-            QStringList childDevices;
-            for (const auto &s : i.childDevices)
-            {
-                childDevices.append(QString::fromStdString(s));
-            }
-
-            NewDriveInfo info;
-            info.key = deviceNamePlusSize;
-            info.device = QString::fromStdString(i.device);
-            info.description = QString::fromStdString(i.description);
-            info.size = i.size;
-            info.isUSB = i.isUSB;
-            info.isScsi = isScsiForIcon;
-            info.isReadOnly = i.isReadOnly;
-            info.isSystem = isSystemOverride;
-            info.mountpoints = mountpoints;
-            info.childDevices = childDevices;
-            info.isRpiboot = isRpibootDevice;
-            info.isFastbootStorage = isFastbootStorage;
-            info.fastbootBlockDevice = QString::fromStdString(i.fastbootBlockDevice);
-            info.fastbootStorageType = QString::fromStdString(i.fastbootStorageType);
-            drivesToAdd.append(info);
+            childDevices.append(QString::fromStdString(s));
         }
+
+        NewDriveInfo info;
+        info.key = deviceNamePlusSize;
+        info.device = QString::fromStdString(i.device);
+        info.description = QString::fromStdString(i.description);
+        info.size = i.size;
+        info.isUSB = i.isUSB;
+        info.isScsi = isScsiForIcon;
+        info.isReadOnly = i.isReadOnly;
+        info.isSystem = isSystemOverride;
+        info.mountpoints = mountpoints;
+        info.childDevices = childDevices;
+        info.isRpiboot = isRpibootDevice;
+        info.isFastbootStorage = isFastbootStorage;
+        info.fastbootBlockDevice = QString::fromStdString(i.fastbootBlockDevice);
+        info.fastbootStorageType = QString::fromStdString(i.fastbootStorageType);
+
+        // The key is the device and its size, so a drive that gains or loses
+        // a drive letter keeps its row; only its details move.
+        const DriveListItem *listed = _drivelist.value(deviceNamePlusSize);
+        if (!listed)
+            drivesToAdd.append(info);
+        else if (listed->property("mountpoints").toStringList() != info.mountpoints
+                 || listed->property("description").toString() != info.description
+                 || listed->property("isReadOnly").toBool() != info.isReadOnly
+                 || listed->property("isSystem").toBool() != info.isSystem
+                 || listed->property("childDevices").toStringList() != info.childDevices)
+            drivesToUpdate.append(info);
     }
 
     // Update the rpiboot tracking set so disappeared devices can re-fire
@@ -271,6 +281,20 @@ void DriveListModel::processDriveList(std::vector<Drivelist::DeviceDescriptor> l
         endInsertRows();
 
         qDebug() << "Drive added:" << info.device;
+    }
+
+    for (const auto &info : drivesToUpdate)
+    {
+        const int row = static_cast<int>(std::distance(_drivelist.begin(), _drivelist.find(info.key)));
+        _drivelist.value(info.key)->deleteLater();
+        _drivelist[info.key] = new DriveListItem(
+            info.device, info.description, info.size,
+            info.isUSB, info.isScsi, info.isReadOnly, info.isSystem,
+            info.mountpoints, info.childDevices,
+            info.isRpiboot,
+            info.isFastbootStorage, info.fastbootBlockDevice, info.fastbootStorageType,
+            this);
+        emit dataChanged(index(row), index(row));
     }
 
     // Update the per-port chip map and notify if the set of connected chips
@@ -373,18 +397,4 @@ void DriveListModel::setRpibootEnabled(bool enabled)
 void DriveListModel::setFastbootScanEnabled(bool enabled)
 {
     _thread.setFastbootScanEnabled(enabled);
-}
-
-QStringList DriveListModel::getChildDevices(const QString &device) const
-{
-    // Search through cached drive list for matching device
-    for (auto it = _drivelist.cbegin(); it != _drivelist.cend(); ++it)
-    {
-        DriveListItem *item = it.value();
-        if (item && item->property("device").toString() == device)
-        {
-            return item->property("childDevices").toStringList();
-        }
-    }
-    return QStringList();
 }
