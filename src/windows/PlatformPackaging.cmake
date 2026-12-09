@@ -147,25 +147,25 @@ add_custom_command(TARGET ${PROJECT_NAME}
 # Ship the privileged helper beside the main exe when the experimental Windows
 # helper is enabled (§14.5). Publisher pinning (§14.4) requires co-location.
 if(NOT RPI_IMAGER_DISABLE_WINDOWS_HELPER AND TARGET rpi-imager-writer)
-    add_dependencies(${PROJECT_NAME} rpi-imager-writer)
-    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy
-            "$<TARGET_FILE:rpi-imager-writer>"
-            "${CMAKE_BINARY_DIR}/deploy"
+    # An output, not a POST_BUILD of the main exe: that runs only when the
+    # main exe relinks, so a change to the helper alone would ship the old one.
+    set(_staged_writer "${CMAKE_BINARY_DIR}/deploy/rpi-imager-writer.exe")
+    # The helper must carry the same signature as rpi-imager.exe for §14.4
+    # pinning, so the staged copy, which is what ships, is signed.
+    set(_sign_staged_writer)
+    if(IMAGER_SIGNED_APP)
+        set(_sign_staged_writer
+            COMMAND "${SIGNTOOL}" sign /tr http://timestamp.digicert.com /td sha256 /fd sha256
+                    ${_IMAGER_SIGNTOOL_CERT_ARGS} "${_staged_writer}")
+    endif()
+    add_custom_command(OUTPUT "${_staged_writer}"
+        COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:rpi-imager-writer>" "${_staged_writer}"
+        ${_sign_staged_writer}
+        DEPENDS rpi-imager-writer
         COMMENT "Staging rpi-imager-writer.exe into deploy/"
         VERBATIM)
-
-    # The helper must carry the same signature as rpi-imager.exe for §14.4
-    # pinning. A POST_BUILD step can only attach to a target from the directory
-    # that created it, so this signs the staged copy, which is what ships.
-    if(IMAGER_SIGNED_APP)
-        add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-            COMMAND "${SIGNTOOL}" sign /tr http://timestamp.digicert.com /td sha256 /fd sha256
-                    ${_IMAGER_SIGNTOOL_CERT_ARGS}
-                    "${CMAKE_BINARY_DIR}/deploy/rpi-imager-writer.exe"
-            COMMENT "Signing rpi-imager-writer.exe (§14.4 peer auth)"
-            VERBATIM)
-    endif()
+    add_custom_target(stage_rpi_imager_writer ALL DEPENDS "${_staged_writer}")
+    add_dependencies(${PROJECT_NAME} stage_rpi_imager_writer)
 endif()
 
 add_custom_command(TARGET ${PROJECT_NAME}
