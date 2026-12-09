@@ -1,5 +1,18 @@
-rpi-imager (2.1.0~rc4-1) UNRELEASED; urgency=high
+rpi-imager (2.1.0-1) unstable; urgency=high
 
+  * 2.1.0 release. Changes since 2.1.0-rc3 are below; the release
+    candidates list the rest of what is new since 2.0.12.
+  * Wi-Fi:
+    - WPA3 Personal: a "WPA3 only" choice beside WPA2/WPA3 and Open, for
+      networks that accept nothing else. It writes SAE-only settings for
+      firstrun, cloud-init, preseed and wpa_supplicant, and takes
+      passphrases of up to 128 characters. 64-character hex keys are
+      refused, as WPA3 has no pre-shared key.
+    - Imager detects the security of the network the computer is on, on
+      Linux, macOS and Windows, and selects WPA3 only or Open to match.
+    - The security tabs show the selected one in solid red whatever has
+      focus; keyboard focus is an outline. They fit the default window, and
+      screen readers hear them as radio buttons.
   * Security:
     - Linux: the privileged helper accepted any local process as its client,
       which could then write block devices as root, and text it logged could
@@ -30,8 +43,6 @@ rpi-imager (2.1.0~rc4-1) UNRELEASED; urgency=high
     - Changing the board or OS forgets everything chosen for the last one,
       the writer's target included, and two images with one name count as
       different. Starting over leaves nothing behind.
-    - The Wi-Fi security tabs show the selected one in solid red whatever
-      has focus; keyboard focus is an outline.
   * Linux:
     - The loop device that Raspberry Pi OS swaps to (origin:rpi-swap) is no
       longer offered when "Exclude system drives" is unticked, and the
@@ -45,8 +56,11 @@ rpi-imager (2.1.0~rc4-1) UNRELEASED; urgency=high
       withholds the Wi-Fi network name, so the Wi-Fi step fills in the
       network, offers its password from the keychain and detects a
       WPA3-only network. Not asked since September 2025.
+    - Before copying the Wi-Fi password from the keychain, Imager says that
+      macOS will ask for an administrator name and password, not Touch ID,
+      and that No means typing it.
 
- -- Tom Dewey <tom.dewey@raspberrypi.com>  Fri, 04 Dec 2026 16:51:16 +0000
+ -- Tom Dewey <tom.dewey@raspberrypi.com>  Wed, 09 Dec 2026 13:25:36 +0000
 
 rpi-imager (2.1.0~rc3-1) unstable; urgency=medium
 
