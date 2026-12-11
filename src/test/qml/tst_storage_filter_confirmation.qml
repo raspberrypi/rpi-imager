@@ -27,6 +27,7 @@ TestCase {
         property var overlayRootRef: testCase
         property string networkInfoText: ""
         property string selectedStorageName: ""
+        property string selectedStorageDevice: ""
         property bool targetIsFastboot: false
     }
 

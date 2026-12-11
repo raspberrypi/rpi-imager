@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <atomic>
 #include "downloadthread.h"
+#include "privileged_io/privileged_writer.h"
 
 #include <QSet>
 #include <thread>
@@ -240,6 +241,34 @@ TEST_CASE("DownloadThread reports itself as an image writer", "[download]")
     CHECK(dt.isImage());
 }
 
+TEST_CASE("A refused location says where Imager is and what to do", "[download]")
+{
+    namespace proto = rpi_imager::privileged::proto;
+    const QString text = DownloadThread::helperFailureText(
+        proto::ERROR_HELPER_UNSAFE_LOCATION, "/srv/share is writable by everyone");
+
+    CHECK(text.contains("other people on this computer can change"));
+    CHECK(text.contains("Nothing has been written"));
+    CHECK(text.contains("your home folder"));
+    CHECK(text.contains("/srv/share is writable by everyone"));
+    CHECK_FALSE(text.contains("unmount", Qt::CaseInsensitive));
+}
+
+TEST_CASE("Helper failures are not reported as a busy disk", "[download]")
+{
+    namespace proto = rpi_imager::privileged::proto;
+    CHECK(DownloadThread::helperFailureText(proto::ERROR_HELPER_INSTALL_REJECTED, "")
+              .contains("not given permission"));
+    CHECK(DownloadThread::helperFailureText(proto::ERROR_DEVICE_DISCONNECTED, "")
+              .contains("stopped unexpectedly"));
+#ifndef Q_OS_DARWIN
+    CHECK(DownloadThread::helperFailureText(proto::ERROR_HELPER_NOT_INSTALLED, "pkexec missing")
+              .contains("could not start"));
+#endif
+    // A busy disk is the caller's own message.
+    CHECK(DownloadThread::helperFailureText(proto::ERROR_DEVICE_BUSY, "").isEmpty());
+}
+
 // ---------------------------------------------------------------------------
 // Transfers
 // ---------------------------------------------------------------------------
@@ -300,6 +329,41 @@ TEST_CASE("DownloadThread verifies a correct hash", "[download]")
     INFO("error: " << outcome.errorMessage.toStdString());
     REQUIRE(outcome.finished);
     CHECK(outcome.succeeded);
+}
+
+// curl hands over whatever lengths arrive, and the last of them need not
+// fill a block. Under O_DIRECT a device refuses that write, so the plain path
+// gathers whole blocks and pads the last one -- and the padding must not leak
+// into the hash, or a correct image fails its own published SHA-256.
+TEST_CASE("DownloadThread pads a ragged image and still matches its hash", "[download]")
+{
+    ScratchDir scratch;
+    const QByteArray payload = patternOfSize(2 * 1024 * 1024 + 317, 41);
+    REQUIRE(payload.size() % 512 != 0);
+    const QByteArray hash =
+        QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex();
+
+    const QString source = scratch.filePath(QStringLiteral("ragged-src.img"));
+    const QString dest = scratch.filePath(QStringLiteral("ragged-dest.img"));
+    REQUIRE(writeFile(source, payload));
+    // Not zeroes, so padding that was written can be told from ground that
+    // was already there. Two spare MiB, as the writer zeroes the last one.
+    REQUIRE(writeFile(dest, QByteArray(payload.size() + (2 * 1024 * 1024), '\xEE')));
+
+    DownloadThread dt(QUrl::fromLocalFile(source).toEncoded(), dest.toUtf8(), hash);
+    dt.setVerifyEnabled(true);
+
+    const Outcome outcome = runToCompletion(dt);
+    INFO("error: " << outcome.errorMessage.toStdString());
+    REQUIRE(outcome.finished);
+    REQUIRE(outcome.succeeded);
+
+    const QByteArray written = readFile(dest);
+    CHECK(written.left(payload.size()) == payload);
+    // A scratch file has no block size of its own, so 512 is the fallback.
+    const int padding = 512 - (payload.size() % 512);
+    CHECK(written.mid(payload.size(), padding) == QByteArray(padding, '\0'));
+    CHECK(written.at(payload.size() + padding) == '\xEE');
 }
 
 TEST_CASE("DownloadThread rejects a payload whose hash does not match", "[download]")

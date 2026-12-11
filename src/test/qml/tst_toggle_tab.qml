@@ -2,13 +2,11 @@
  * SPDX-License-Identifier: Apache-2.0
  * Copyright (C) 2026 Raspberry Pi Ltd
  *
- * ImToggleTab: the pair of tabs choosing Wi-Fi security mode.
+ * ImToggleTab: the tabs choosing Wi-Fi security mode.
  *
  * Which tab is on is driven from outside -- `active` is bound to the step's
- * mode, and clicking sets the mode rather than the tab. Nothing about that
- * is visible to a screen reader except what goes into Accessible.name, so
- * that string is the whole of how a non-sighted user knows whether they are
- * about to configure a secure network or an open one.
+ * mode, and clicking sets the mode rather than the tab. A screen reader learns
+ * which is on from the radio button's checked state.
  */
 
 import QtQuick
@@ -91,54 +89,72 @@ TestCase {
         compare(t.Accessible.name, "Open")
     }
 
-    function test_the_selected_tab_says_so() {
-        // Without this a screen reader user has no way to tell which of the
-        // two is currently chosen -- the difference is otherwise a colour.
-        const t = create({ text: "Secure", active: true })
-        compare(t.Accessible.name, "Secure (currently selected)")
-    }
-
     function test_a_description_is_read_after_the_label() {
         const t = create({ text: "Open", accessibleDescription: "No password" })
         compare(t.Accessible.name, "Open, No password")
     }
 
-    function test_a_selected_tab_with_a_description_reads_both() {
-        const t = create({
-            text: "Secure", active: true, accessibleDescription: "WPA2"
-        })
-        compare(t.Accessible.name, "Secure, WPA2 (currently selected)")
+    function test_tabs_are_radio_buttons() {
+        // Readers then say "selected" and "2 of 3" in their own words.
+        const t = create({ text: "Secure" })
+        compare(t.Accessible.role, Accessible.RadioButton)
+        verify(t.checkable)
     }
 
-    function test_a_disabled_tab_says_so() {
-        const t = create({ text: "Secure", enabled: false })
-        compare(t.Accessible.name, "Secure (disabled)")
+    function test_the_selected_tab_is_checked_not_renamed() {
+        // State lives in the state, or it would be read twice.
+        const t = create({ text: "Secure", active: true })
+        verify(t.checked)
+        compare(t.Accessible.name, "Secure")
     }
 
-    function test_a_disabled_tab_with_a_description_reads_both() {
-        const t = create({
-            text: "Secure", enabled: false, accessibleDescription: "WPA2"
-        })
-        compare(t.Accessible.name, "Secure, WPA2 (disabled)")
-    }
-
-    function test_disabled_wins_over_selected() {
-        // Both at once is reachable while the step is loading. Being unable
-        // to use the control is the more urgent of the two facts.
-        const t = create({ text: "Secure", active: true, enabled: false })
-        compare(t.Accessible.name, "Secure (disabled)")
-    }
-
-    function test_the_name_follows_the_tab_changing() {
-        // `active` moves when the other tab is clicked, so the announcement
-        // has to be a binding rather than a value read once.
+    function test_checked_follows_the_tab_changing() {
+        // `active` moves when another tab is clicked, so this must be a binding.
         const t = create({ text: "Secure", active: false })
-        compare(t.Accessible.name, "Secure")
-
+        verify(!t.checked)
         t.active = true
-        compare(t.Accessible.name, "Secure (currently selected)")
-
+        verify(t.checked)
         t.active = false
-        compare(t.Accessible.name, "Secure")
+        verify(!t.checked)
+        mouseClick(t)
+        verify(!t.checked, "a click leaves it to the step")
+    }
+
+    function test_a_disabled_tab_keeps_its_name() {
+        // Qt reports a disabled control as unavailable; the name stays clean.
+        const t = create({ text: "Secure", enabled: false, accessibleDescription: "WPA2" })
+        compare(t.Accessible.name, "Secure, WPA2")
+    }
+
+    // -- What a sighted user is shown ---------------------------------------
+
+    function test_focus_does_not_change_which_tab_looks_selected() {
+        const on = create({ text: "Secure", active: true })
+        const off = create({ text: "Open", active: false })
+        const onFill = on.background.color
+        const offFill = off.background.color
+        verify(!Qt.colorEqual(onFill, offFill))
+
+        on.forceActiveFocus()
+        verify(Qt.colorEqual(on.background.color, onFill))
+        off.forceActiveFocus()
+        verify(off.activeFocus)
+        verify(Qt.colorEqual(off.background.color, offFill))
+        verify(Qt.colorEqual(on.background.color, onFill))
+    }
+
+    function test_the_outline_is_for_the_keyboard() {
+        const t = create({ text: "Secure", active: true })
+        const outline = findChild(t, "focusOutline")
+        verify(outline)
+
+        // As a step does on loading: focused, with nothing drawn.
+        t.forceActiveFocus()
+        verify(t.activeFocus)
+        verify(!outline.visible)
+
+        t.focus = false
+        t.forceActiveFocus(Qt.TabFocusReason)
+        verify(outline.visible)
     }
 }

@@ -354,8 +354,7 @@ TestCase {
         // default.
         wiz.selectedOsName = "Something from the old list"
         wiz.selectedStorageName = "Some card"
-        wiz.markStepPermissible(wiz.stepStorageSelection)
-        verify(wiz.permissibleStepsBitmap !== 1, "there is state to lose")
+        wiz.furthestStep = wiz.stepStorageSelection
 
         const d = raiseRepoLink(repo)
         tryVerify(function () { return d.allowAccept }, 5000,
@@ -384,7 +383,7 @@ TestCase {
         // against a list that is no longer on offer.
         compare(wiz.selectedOsName, "", "the chosen OS was cleared")
         compare(wiz.selectedStorageName, "", "and the chosen card")
-        compare(wiz.permissibleStepsBitmap, 1,
+        compare(wiz.furthestStep, wiz.currentStep,
                 "and every step past the first is closed again")
 
         ImageWriterSingleton.refreshOsListFromDefaultUrl()

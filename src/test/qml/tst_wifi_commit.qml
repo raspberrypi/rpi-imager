@@ -330,4 +330,75 @@ TestCase {
 
         compare(field("wifiSsidField").text, "A network I chose myself")
     }
+
+    // ── WPA3 only ─────────────────────────────────────────────────────
+
+    function test_wpa3_tab_is_stored_and_keeps_the_password() {
+        enter("Pi Towers", passphrase)
+
+        tab("wifiWpa3Tab").clicked()
+        verify(tab("wifiWpa3Tab").active)
+        verify(!tab("wifiSecureTab").active)
+        verify(!child("wifiWpa3Note").visible, "the note is for detected networks only")
+        verify(step.nextButtonEnabled)
+        step.nextClicked()
+
+        compare(fakeContainer.customizationSettings.wifiMode, "wpa3")
+        compare(fakeContainer.customizationSettings.wifiPassword, passphrase)
+        compare(ImageWriterSingleton.getSavedCustomisationSettings().wifiMode, "wpa3")
+    }
+
+    function test_wpa3_note_shows_only_for_the_detected_network() {
+        step.detectedSsid = "Pi Towers"
+        step.detectedWifiMode = "wpa3"
+        step.wifiMode = "wpa3"
+        enter("Pi Towers", passphrase)
+        verify(child("wifiWpa3Note").visible)
+
+        child("wifiSsidField").text = "Another network"
+        verify(!child("wifiWpa3Note").visible, "not for a network typed by hand")
+    }
+
+    function test_wpa3_refuses_a_raw_hex_key() {
+        // SAE has no raw-key form: the board would never join.
+        var hex = ""
+        for (var i = 0; i < 64; i++) hex += "a"
+        enter("Pi Towers", hex)
+        verify(step.nextButtonEnabled, "WPA2/WPA3 accepts the key")
+
+        tab("wifiWpa3Tab").clicked()
+        verify(!step.nextButtonEnabled, "WPA3 only does not")
+    }
+
+    function test_wpa3_allows_a_passphrase_longer_than_wpa2() {
+        var passphrase = ""
+        while (passphrase.length < 128) passphrase += "Correct horse "
+        passphrase = passphrase.substring(0, 128)
+        enter("Pi Towers", passphrase)
+        verify(!step.nextButtonEnabled, "WPA2/WPA3 stops at 63")
+
+        tab("wifiWpa3Tab").clicked()
+        verify(step.nextButtonEnabled, "WPA3 only takes 128")
+        step.nextClicked()
+        compare(fakeContainer.customizationSettings.wifiPassword, passphrase)
+    }
+
+    function test_wpa3_stops_at_128_characters() {
+        var tooLong = ""
+        for (var i = 0; i < 129; i++) tooLong += "x"
+        enter("Pi Towers", tooLong)
+        tab("wifiWpa3Tab").clicked()
+        verify(!step.nextButtonEnabled)
+    }
+
+    function test_wpa3_refuses_a_saved_raw_hex_key() {
+        var hex = ""
+        for (var i = 0; i < 64; i++) hex += "b"
+        cleanup()
+        fakeContainer.customizationSettings = ({ wifiSSID: "Pi Towers", wifiPassword: hex,
+                                                 wifiMode: "wpa3" })
+        step = stepComponent.createObject(testCase)
+        compare(step.wifiMode, "wpa3", "the saved mode is restored")
+        verify(!step.nextButtonEnabled, "and the saved key cannot be kept")
+    }
 }

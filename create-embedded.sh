@@ -245,7 +245,7 @@ fi
 CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DQt6_ROOT=$QT_DIR"
 
 ## Build embedded version
-CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DBUILD_EMBEDDED=ON"
+CMAKE_EXTRA_FLAGS="$CMAKE_EXTRA_FLAGS -DBUILD_EMBEDDED=ON -DRPI_IMAGER_SHARED_COMPRESSION_LIBS=ON"
 
 # Bake the deployed rpath in at build time. cmake's default build rpath points
 # at $QT_DIR/lib in the build tree; the binary is copied to /opt as-is (not
@@ -327,7 +327,6 @@ cp -d "$QT_DIR/lib/libQt6QuickControls2Impl.so"* "$OPTDIR/lib/" 2>/dev/null || t
 cp -d "$QT_DIR/lib/libQt6QuickLayouts.so"* "$OPTDIR/lib/" 2>/dev/null || true
 cp -d "$QT_DIR/lib/libQt6QuickControls2MaterialStyleImpl.so"* "$OPTDIR/lib/" 2>/dev/null || true
 cp -d "$QT_DIR/lib/libQt6Svg.so.6"* "$OPTDIR/lib/" 2>/dev/null || true
-cp -d "$QT_DIR/lib/libQt6QuickDialogs2.so.6"* "$OPTDIR/lib/" 2>/dev/null || true
 cp -d "$QT_DIR/lib/libQt6LabsFolderListModel.so.6"* "$OPTDIR/lib/" 2>/dev/null || true
 
 # Copy font-related system libraries (required for embedded systems without desktop environment)
@@ -344,9 +343,6 @@ if [ -f "/lib/${ARCH}-linux-gnu/libfontconfig.so.1" ] || [ -f "/usr/lib/${ARCH}-
     # Copy dependencies of fontconfig and freetype
     cp -d "/lib/${ARCH}-linux-gnu"/libexpat.so* "$OPTDIR/lib/" 2>/dev/null || \
         cp -d "/usr/lib/${ARCH}-linux-gnu"/libexpat.so* "$OPTDIR/lib/" 2>/dev/null || true
-
-    cp -d "/lib/${ARCH}-linux-gnu"/libz.so* "$OPTDIR/lib/" 2>/dev/null || \
-        cp -d "/usr/lib/${ARCH}-linux-gnu"/libz.so* "$OPTDIR/lib/" 2>/dev/null || true
 
     cp -d "/lib/${ARCH}-linux-gnu"/libbz2.so* "$OPTDIR/lib/" 2>/dev/null || \
         cp -d "/usr/lib/${ARCH}-linux-gnu"/libbz2.so* "$OPTDIR/lib/" 2>/dev/null || true
@@ -427,9 +423,6 @@ cp -d "/lib/${ARCH}-linux-gnu"/libdouble-conversion.so* "$OPTDIR/lib/" 2>/dev/nu
 
 cp -d "/lib/${ARCH}-linux-gnu"/libpcre2-*.so* "$OPTDIR/lib/" 2>/dev/null || \
     cp -d "/usr/lib/${ARCH}-linux-gnu"/libpcre2-*.so* "$OPTDIR/lib/" 2>/dev/null || true
-
-cp -d "/lib/${ARCH}-linux-gnu"/libzstd.so* "$OPTDIR/lib/" 2>/dev/null || \
-    cp -d "/usr/lib/${ARCH}-linux-gnu"/libzstd.so* "$OPTDIR/lib/" 2>/dev/null || true
 
 cp -d "/lib/${ARCH}-linux-gnu"/libffi.so* "$OPTDIR/lib/" 2>/dev/null || \
     cp -d "/usr/lib/${ARCH}-linux-gnu"/libffi.so* "$OPTDIR/lib/" 2>/dev/null || true
@@ -576,6 +569,7 @@ find "$OPTDIR" -name "*.prl" -delete 2>/dev/null || true
 # list does not mention. Runs after pruning so removed plugins' dependencies
 # are not pulled back in. See embedded_deploy_lib_closure() in debian/lib.sh
 # for how to revert to a purely curated list if size regresses.
+install_own_shared_libs "$PWD/$BUILD_DIR" "$OPTDIR" || exit 1
 embedded_deploy_lib_closure "$OPTDIR" "$QT_DIR/lib" || exit 1
 
 # The cp -d globs above also match unversioned *.so development symlinks, which
@@ -591,6 +585,27 @@ if [ -n "$SO_FILES" ]; then
     # shellcheck disable=SC2086
     strip --strip-unneeded $SO_FILES 2>/dev/null || true
 fi
+
+# SBOM: the build's component list plus everything vendored under /opt,
+# hashed once stripped. The fonts are copied above rather than linked, so
+# they are described here.
+SBOM_DIR="$DEBDIR/usr/share/doc/rpi-imager-embedded/sbom"
+SBOM_EXTRA="$BUILD_DIR/sbom/embedded-fonts.tsv"
+_fonts="opt/rpi-imager-embedded/share/fonts/truetype"
+{
+    printf '%s\t%s\t\t%s\t\t%s\n' \
+        "$_fonts/dejavu/DejaVuSans.ttf" "DejaVu fonts" "DejaVu fonts project" "Bitstream-Vera" \
+        "$_fonts/dejavu/DejaVuSans-Bold.ttf" "DejaVu fonts" "DejaVu fonts project" "Bitstream-Vera" \
+        "$_fonts/freefont/FreeSans.ttf" "GNU FreeFont" "GNU Project" "GPL-3.0-or-later WITH Font-exception-2.0" \
+        "$_fonts/roboto/Roboto-Regular.ttf" "Roboto" "Google LLC" "Apache-2.0" \
+        "$_fonts/roboto/Roboto-Bold.ttf" "Roboto" "Google LLC" "Apache-2.0" \
+        "$_fonts/roboto/Roboto-Light.ttf" "Roboto" "Google LLC" "Apache-2.0"
+    if [ "$INCLUDE_CJK_FONTS" -eq 1 ]; then
+        printf '%s\t%s\t\t%s\t\t%s\n' \
+            "$_fonts/droid/DroidSansFallbackFull.ttf" "Droid Sans Fallback" "Google LLC" "Apache-2.0"
+    fi
+} > "$SBOM_EXTRA"
+sbom_package_tree "$DEBDIR" "$PWD/$BUILD_DIR" "$SBOM_DIR" "$SBOM_EXTRA" || exit 1
 
 # ---------------------------------------------------------------------------
 # Assemble the .deb via debhelper, so debian/control is the single source of
@@ -629,6 +644,7 @@ _out=$(ls "$TOP"/${_pkg}_*_"${DEB_ARCH}".deb 2>/dev/null | head -1)
 if [ -n "$_out" ] && [ -f "$_out" ]; then
     echo ""
     echo "Embedded .deb created: $_out"
+    sbom_publish_beside "$DEBDIR" "$PWD/$BUILD_DIR" "$_out" || exit 1
     echo "Embedded .deb build completed successfully for $ARCH."
     echo "Install with: sudo dpkg -i $(basename "$_out")"
 else

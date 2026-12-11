@@ -50,12 +50,16 @@ signals:
     void preparationStatusUpdate(QString msg);
     void progressChanged(quint64 current, quint64 total);
     void fastbootDeviceReady(const QString& fastbootId);
+    // Emitted just before error() when Windows has no driver for the board.
+    void usbDriverMissing();
     void eventFirmwareSetup(quint32 durationMs, bool success, QString metadata);
     void eventRpibootProtocol(quint32 durationMs, bool success, QString metadata);
     void eventFastbootWait(quint32 durationMs, bool success);
 
 protected:
     void run() override;
+
+    void reportOpenFailure(const rpiboot::IUsbContext *ctx, const QString &fallback);
 
     // The whole sideload sequence talks to the bus through this. Each step
     // used to construct a LibusbContext inline, which is what kept every
@@ -67,6 +71,11 @@ protected:
     // was, so the first thing runPhase() did was reach for the network --
     // which is as far as a test could follow it.
     virtual std::unique_ptr<rpiboot::FirmwareManager> makeFirmwareManager();
+
+    // A gadget with no driver bound can be invisible to the scanner, so a
+    // missing driver surfaces as a gadget that never appeared.
+    virtual bool fastbootGadgetLacksDriver();
+    void reportDriverMissing();
 
 // Protected rather than private for the same reason FastbootFlashThread's
 // are: these decide whether a board is about to be reflashed and what is

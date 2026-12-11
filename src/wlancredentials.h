@@ -19,6 +19,8 @@ public:
     virtual QByteArray getSSID() = 0;
     virtual QByteArray getPSK() = 0;
     virtual QByteArray getPSKForSSID(const QByteArray &ssid) = 0;
+    // rpi_wlan::AkmFlag bits the SSID's access points advertise; 0 if unknown.
+    virtual unsigned getAkmsForSSID(const QByteArray &ssid) { (void)ssid; return 0; }
 
 protected:
     static WlanCredentials *_instance;

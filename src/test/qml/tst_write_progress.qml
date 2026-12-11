@@ -40,8 +40,7 @@ TestCase {
     }
 
     function init() {
-        for (let i = wiz.stepDeviceSelection; i <= wiz.stepDone; i++)
-            wiz.markStepPermissible(i)
+        wiz.furthestStep = wiz.stepDone
         wiz.selectedDeviceName = "Raspberry Pi 5"
         wiz.selectedOsName = "Raspberry Pi OS (64-bit)"
         wiz.selectedStorageName = "Generic Mass-Storage 32 GB"

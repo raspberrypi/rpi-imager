@@ -613,3 +613,78 @@ TEST_CASE("A board that stays plugged in is not re-probed",
     CHECK(t.bus.opens == opensAfterFirst);
     CHECK(fastbootEntries(second) == 1);   // still offered, from the cache
 }
+
+namespace {
+
+class DriverlessBoardThread : public DriveListModelPollThread
+{
+public:
+    std::atomic<bool> boardLacksDriver{false};
+
+protected:
+    bool bootDeviceLacksDriver() override { return boardLacksDriver.load(); }
+};
+
+// Waits for at least two more polls, so one has started after the caller's
+// last change.
+void waitForPolls(DriveListModelPollThread &t, ListCounter &counter)
+{
+    const int target = counter.count() + 2;
+    for (int i = 0; i < 100 && counter.count() < target; ++i) {
+        t.requestImmediateRescan();
+        spin(50);
+    }
+    REQUIRE(counter.count() >= target);
+}
+
+} // namespace
+
+TEST_CASE("A driverless board is reported once per plug-in, not once per poll",
+          "[drivepoll][driver]")
+{
+    // Each report puts the driver dialog on screen.
+    DriverlessBoardThread t;
+    t.setRpibootEnabled(true);
+    ListCounter counter(&t);
+    int reports = 0;
+    QObject guard;
+    QObject::connect(&t, &DriveListModelPollThread::usbBootDeviceWithoutDriver, &guard,
+                     [&] { ++reports; });
+
+    t.start();
+    waitForPolls(t, counter);
+    CHECK(reports == 0);
+
+    t.boardLacksDriver = true;
+    waitForPolls(t, counter);
+    waitForPolls(t, counter);
+    CHECK(reports == 1);
+
+    t.boardLacksDriver = false;
+    waitForPolls(t, counter);
+    t.boardLacksDriver = true;
+    waitForPolls(t, counter);
+    CHECK(reports == 2);
+
+    t.stop();
+    REQUIRE(t.wait(5000));
+}
+
+TEST_CASE("A driverless board is not looked for while USB boot is off",
+          "[drivepoll][driver]")
+{
+    DriverlessBoardThread t;
+    t.boardLacksDriver = true;
+    ListCounter counter(&t);
+    int reports = 0;
+    QObject guard;
+    QObject::connect(&t, &DriveListModelPollThread::usbBootDeviceWithoutDriver, &guard,
+                     [&] { ++reports; });
+
+    t.start();
+    waitForPolls(t, counter);
+    CHECK(reports == 0);
+
+    t.stop();
+    REQUIRE(t.wait(5000));
+}

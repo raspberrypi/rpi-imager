@@ -23,9 +23,27 @@ WizardStepBase {
     title: qsTr("Choose operating system")
     subtitle: qsTr("Select an operating system to install on your Raspberry Pi")
     showNextButton: true
-    // Disable Next until a concrete OS has been selected
-    nextButtonEnabled: oslist.currentIndex !== -1 && wizardContainer.selectedOsName.length > 0
-    
+    // The container holds the choice, so Next means the same thing however
+    // this step was arrived at.
+    nextButtonEnabled: !!wizardContainer && wizardContainer.selectedOsName.length > 0
+
+    readonly property var osCapabilities: [
+        "customizationSupported", "piConnectAvailable", "secureBootAvailable",
+        "passwordlessSudoAvailable", "userRequired", "eulaRequired",
+        "ccRpiAvailable", "ifAndFeaturesAvailable"
+    ]
+
+    // The one place a choice of OS is recorded. A capability not named is
+    // off, so nothing is inherited from the image chosen before.
+    function recordOsChoice(id, name, capabilities) {
+        var c = root.wizardContainer
+        c.selectedOsId = id
+        c.selectedOsName = name
+        for (var i = 0; i < osCapabilities.length; i++)
+            c[osCapabilities[i]] = capabilities[osCapabilities[i]] === true
+        c.eulaAccepted = false
+    }
+
     property alias oslist: oslist
     property alias osswipeview: osswipeview
     property string categorySelected: ""
@@ -33,7 +51,13 @@ WizardStepBase {
     // Track if a custom local image has been chosen in this step
     property bool customSelected: false
     property real customSelectedSize: 0
-    
+
+    // Nothing in the embedded build mounts a drive when it is plugged in,
+    // so the image picker mounts what it finds and opens there. Both are
+    // here, not inline, so a test can drive this without mounting anything.
+    property bool mountsUsbImages: ImageWriterSingleton.isEmbeddedMode()
+    function mountUsbImages() { return ImageWriterSingleton.mountUsbImageFolder() }
+
     // Property to trigger cache status re-evaluation when cache changes
     property int cacheStatusVersion: 0
     
@@ -180,24 +204,14 @@ WizardStepBase {
             // doesn't end up baked into the new image.
             if (typeof ImageWriterSingleton.discardOrgMintedConnectToken === "function")
                 ImageWriterSingleton.discardOrgMintedConnectToken()
-            // Update selected OS name to the chosen file name
-            root.wizardContainer.selectedOsName = ImageWriterSingleton.srcFileName()
-            root.wizardContainer.customizationSupported = ImageWriterSingleton.imageSupportsCustomization()
-            root.wizardContainer.userRequired = ImageWriterSingleton.imageRequiresUser()
-            // For custom images, customization is not supported; clear any staged flags
-            if (!root.wizardContainer.customizationSupported) {
-                root.wizardContainer.hostnameConfigured = false
-                root.wizardContainer.localeConfigured = false
-                root.wizardContainer.userConfigured = false
-                root.wizardContainer.wifiConfigured = false
-                root.wizardContainer.sshEnabled = false
-                root.wizardContainer.piConnectEnabled = false
-                root.wizardContainer.piConnectAvailable = false
-                root.wizardContainer.secureBootAvailable = ImageWriterSingleton.isSecureBootForcedByCliFlag() || ImageWriterSingleton.getDebugForceSecureBoot()
-            }
+            root.recordOsChoice(String(fileUrl), ImageWriterSingleton.srcFileName(), {
+                customizationSupported: ImageWriterSingleton.imageSupportsCustomization(),
+                userRequired: ImageWriterSingleton.imageRequiresUser(),
+                eulaRequired: ImageWriterSingleton.imageRequiresEula(),
+                secureBootAvailable: ImageWriterSingleton.isSecureBootForcedByCliFlag() || ImageWriterSingleton.getDebugForceSecureBoot()
+            })
             root.customSelected = true
             root.customSelectedSize = ImageWriterSingleton.getSelectedSourceSize()
-            root.nextButtonEnabled = true
             
             // Scroll back to the "Use custom" option so user can see their selection
             Qt.callLater(function() {
@@ -456,7 +470,21 @@ WizardStepBase {
             Accessible.name: delegateItem.name + ". " + delegateItem.description + (delegateItem.release_date !== "" ? ". " + qsTr("Released: %1").arg(delegateItem.release_date) : "")
             Accessible.focusable: true
             Accessible.ignored: false
-            
+            Accessible.selectable: true
+            // The chosen OS, not the highlight the arrow keys move.
+            Accessible.selected: !!root.wizardContainer && delegateItem.name !== ""
+                                 && root.wizardContainer.selectedOsName === delegateItem.name
+            // Switch access and voice control select by action, not by key.
+            // As a click: selects without advancing, unlike Return.
+            Accessible.onPressAction: delegateItem.activate()
+
+            function activate() {
+                if (delegateItem.parentListView) {
+                    delegateItem.parentListView.currentSelectionIsFromMouse = true
+                    delegateItem.parentListView.itemSelected(delegateItem.index, delegateItem)
+                }
+            }
+
             Rectangle {
                 id: osbgrect
                 anchors.left: parent.left
@@ -488,14 +516,7 @@ WizardStepBase {
                         }
                     }
 
-                    onClicked: {
-                        // Trigger the itemSelected signal to handle selection with scroll preservation
-                        if (delegateItem.parentListView) {
-                            // Set flag to indicate this is a mouse click
-                            delegateItem.parentListView.currentSelectionIsFromMouse = true
-                            delegateItem.parentListView.itemSelected(delegateItem.index, delegateItem)
-                        }
-                    }
+                    onClicked: delegateItem.activate()
                     
                     onDoubleClicked: {
                         // Double-click acts like pressing Return - select and advance
@@ -767,6 +788,7 @@ WizardStepBase {
                     description: qsTr("Go back to main menu"),
                     tooltip: "",
                     website: "",
+                    eula_url: "",
                     init_format: "",
                     capabilities: "",
                     devices: []
@@ -818,7 +840,6 @@ WizardStepBase {
                 // Use custom: open native file selector if available, otherwise fall back to QML FileDialog
                 // Don't clear selectedOsName or customSelected here - only update them when user actually selects a file
                 // Changing these properties causes delegate height changes and scroll position resets
-                root.nextButtonEnabled = false
                 if (ImageWriterSingleton.nativeFileDialogAvailable()) {
                     // Defer opening the native dialog until after the current event completes
                     Qt.callLater(function() {
@@ -831,12 +852,21 @@ WizardStepBase {
                     // Ensure reasonable defaults
                     customImageFileDialog.dialogTitle = qsTr("Select image")
                     customImageFileDialog.nameFilters = CommonStrings.imageFiltersList
-                    // Default to Downloads. writableLocation() already returns a
-                    // platform-correct file:// URL, so use it directly.
-                    var dl = String(StandardPaths.writableLocation(StandardPaths.DownloadLocation))
-                    if (dl.length > 0) {
-                        customImageFileDialog.currentFolder = dl
-                        customImageFileDialog.folder = dl
+                    var start
+                    if (root.mountsUsbImages) {
+                        start = root.mountUsbImages()
+                        // Empty when no drive mounted; the user has been told why.
+                        if (!start)
+                            return
+                        customImageFileDialog.removableDrivesFolder = start
+                    } else {
+                        // writableLocation() already returns a platform-correct
+                        // file:// URL, so use it directly.
+                        start = String(StandardPaths.writableLocation(StandardPaths.DownloadLocation))
+                    }
+                    if (start.length > 0) {
+                        customImageFileDialog.currentFolder = start
+                        customImageFileDialog.folder = start
                     }
                     customImageFileDialog.open()
                 } else {
@@ -856,15 +886,10 @@ WizardStepBase {
                 )
                 ImageWriterSingleton.setSWCapabilitiesList("[]")
 
-                root.wizardContainer.selectedOsName = model.name
-                root.wizardContainer.customizationSupported = ImageWriterSingleton.imageSupportsCustomization()
-                root.wizardContainer.piConnectAvailable = false
-                root.wizardContainer.secureBootAvailable = ImageWriterSingleton.isSecureBootForcedByCliFlag() || ImageWriterSingleton.getDebugForceSecureBoot()
-                root.wizardContainer.passwordlessSudoAvailable = false
-                root.wizardContainer.userRequired = false
-                root.wizardContainer.ccRpiAvailable = false
-                root.wizardContainer.ifAndFeaturesAvailable = false
-                root.nextButtonEnabled = true
+                root.recordOsChoice(model.url, model.name, {
+                    customizationSupported: ImageWriterSingleton.imageSupportsCustomization(),
+                    secureBootAvailable: ImageWriterSingleton.isSecureBootForcedByCliFlag() || ImageWriterSingleton.getDebugForceSecureBoot()
+                })
                 if (fromMouse) {
                     Qt.callLater(function() { _highlightMatchingEntryInCurrentView(model) })
                 }
@@ -890,29 +915,27 @@ WizardStepBase {
                     typeof(model.bmap_url) != "undefined" ? model.bmap_url : ""
                 )
                 ImageWriterSingleton.setSWCapabilitiesList(model.capabilities)
+                ImageWriterSingleton.setEulaUrl(typeof(model.eula_url) === "string" ? model.eula_url : "")
 
-                root.wizardContainer.selectedOsName = model.name
-                root.wizardContainer.customizationSupported = ImageWriterSingleton.imageSupportsCustomization()
-                root.wizardContainer.piConnectAvailable = ImageWriterSingleton.checkSWCapability("rpi_connect")
-                root.wizardContainer.secureBootAvailable = ImageWriterSingleton.checkSWCapability("secure_boot") || ImageWriterSingleton.isSecureBootForcedByCliFlag() || ImageWriterSingleton.getDebugForceSecureBoot()
-                root.wizardContainer.passwordlessSudoAvailable = ImageWriterSingleton.checkSWCapability("passwordless_sudo")
-                root.wizardContainer.userRequired = ImageWriterSingleton.imageRequiresUser()
-                root.wizardContainer.ccRpiAvailable = ImageWriterSingleton.imageSupportsCcRpi()
-                
-                // Check if any interface/feature capabilities are available (requires both HW and SW support).
-                // Gated on the OS being able to apply the toggles at all: cloud-init via cc_raspberry_pi,
-                // or rpi-preseed natively via raspi-config.
-                if (ImageWriterSingleton.imageSupportsInterfaceCustomisation()) {
-                    var hasAnyIfFeatures = ImageWriterSingleton.checkHWAndSWCapability("i2c") ||
-                                           ImageWriterSingleton.checkHWAndSWCapability("spi") ||
-                                           ImageWriterSingleton.checkHWAndSWCapability("onewire") ||
-                                           ImageWriterSingleton.checkHWAndSWCapability("serial") ||
-                                           ImageWriterSingleton.checkHWAndSWCapability("usb_otg")
-                    root.wizardContainer.ifAndFeaturesAvailable = hasAnyIfFeatures
-                } else {
-                    root.wizardContainer.ifAndFeaturesAvailable = false
-                }
-                
+                // Interfaces need both the board and the image, and an image
+                // that can apply them: cc_raspberry_pi, or rpi-preseed.
+                var interfaces = ImageWriterSingleton.imageSupportsInterfaceCustomisation() && (
+                    ImageWriterSingleton.checkHWAndSWCapability("i2c") ||
+                    ImageWriterSingleton.checkHWAndSWCapability("spi") ||
+                    ImageWriterSingleton.checkHWAndSWCapability("onewire") ||
+                    ImageWriterSingleton.checkHWAndSWCapability("serial") ||
+                    ImageWriterSingleton.checkHWAndSWCapability("usb_otg"))
+                root.recordOsChoice(model.url, model.name, {
+                    customizationSupported: ImageWriterSingleton.imageSupportsCustomization(),
+                    piConnectAvailable: ImageWriterSingleton.checkSWCapability("rpi_connect"),
+                    secureBootAvailable: ImageWriterSingleton.checkSWCapability("secure_boot") || ImageWriterSingleton.isSecureBootForcedByCliFlag() || ImageWriterSingleton.getDebugForceSecureBoot(),
+                    passwordlessSudoAvailable: ImageWriterSingleton.checkSWCapability("passwordless_sudo"),
+                    userRequired: ImageWriterSingleton.imageRequiresUser(),
+                    eulaRequired: ImageWriterSingleton.imageRequiresEula(),
+                    ccRpiAvailable: ImageWriterSingleton.imageSupportsCcRpi(),
+                    ifAndFeaturesAvailable: interfaces
+                })
+
                 // Clean up incompatible settings from customizationSettings based on OS capabilities
                 if (!root.wizardContainer.piConnectAvailable) {
                     delete root.wizardContainer.customizationSettings.piConnectEnabled
@@ -952,7 +975,6 @@ WizardStepBase {
                 ImageWriterSingleton.removePersistedCustomisationSetting("enableUsbGadget")
 
                 root.customSelected = false
-                root.nextButtonEnabled = true
                 if (fromMouse) {
                     Qt.callLater(function() { _highlightMatchingEntryInCurrentView(model) })
                 }
@@ -1023,6 +1045,7 @@ WizardStepBase {
                 entry.icon = String(entry.icon || "")
                 entry.subitems_url = String(entry.subitems_url || "")
                 entry.website = String(entry.website || "")
+                entry.eula_url = String(entry.eula_url || "")
                 entry.tooltip = String(entry.tooltip || "")
 
                 if (typeof entry.capabilities === "string") {

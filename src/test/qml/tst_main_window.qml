@@ -285,9 +285,7 @@ TestCase {
     // this takes -- with nothing exercising it.
 
     function onWritingStep() {
-        for (var i = container().stepDeviceSelection;
-                 i <= container().stepDone; i++)
-            container().markStepPermissible(i)
+        container().furthestStep = container().stepDone
         container().selectedDeviceName = "Raspberry Pi 5"
         container().selectedOsName = "Raspberry Pi OS (64-bit)"
         container().selectedStorageName = "Generic Mass-Storage 32 GB"

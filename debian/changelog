@@ -1,3 +1,210 @@
+rpi-imager (2.1.0-1) unstable; urgency=high
+
+  * 2.1.0 release. Changes since 2.1.0-rc3 are below; the release
+    candidates list the rest of what is new since 2.0.12.
+  * Wi-Fi:
+    - WPA3 Personal: a "WPA3 only" choice beside WPA2/WPA3 and Open, for
+      networks that accept nothing else. It writes SAE-only settings for
+      firstrun, cloud-init, preseed and wpa_supplicant, and takes
+      passphrases of up to 128 characters. 64-character hex keys are
+      refused, as WPA3 has no pre-shared key.
+    - Imager detects the security of the network the computer is on, on
+      Linux, macOS and Windows, and selects WPA3 only or Open to match.
+    - The security tabs show the selected one in solid red whatever has
+      focus; keyboard focus is an outline. They fit the default window, and
+      screen readers hear them as radio buttons.
+  * Security:
+    - Linux: the privileged helper accepted any local process as its client,
+      which could then write block devices as root, and text it logged could
+      reach a root-opened file through a symlink. The client now presents a
+      one-time token, the helper refuses system disks, and its log moved to
+      /run/rpi-imager. Affects 2.1.0-rc1 to rc3. Reported by Immanuel
+      Tikhonov.
+    - Linux: Imager will not be run as root from a file or folder that
+      another user could change, such as an AppImage in a shared folder.
+      It says so and names the folder, where it reported that the disk
+      could not be unmounted; so does a helper that fails to start.
+    - Linux: the helper exits if no client connects within 30 seconds,
+      instead of waiting as root indefinitely.
+    - Windows: the helper accepts only \\.\PhysicalDriveN, refuses the disk
+      Windows is on, and admits only the user who launched it.
+    - macOS: the helper refuses clients without the hardened runtime, bounds
+      unmount as it does open, and ties each session to its connection.
+    - macOS: each write asks for Touch ID, Apple Watch or a password, and
+      the prompt names the drive. Any local process could otherwise run
+      Imager's command line and erase a disk unasked. Running as root is
+      not asked.
+  * Wizard:
+    - Returning to the storage step shows the drive already chosen, where
+      Next was enabled with nothing marked.
+    - The sidebar no longer jumps past a licence not accepted, on with no
+      drive, or ahead to the summary, which could write customisation staged
+      before a later edit. Clicking Secure Boot goes to Secure Boot.
+    - Changing the board or OS forgets everything chosen for the last one,
+      the writer's target included, and two images with one name count as
+      different. Starting over leaves nothing behind.
+  * Linux:
+    - The loop device that Raspberry Pi OS swaps to (origin:rpi-swap) is no
+      longer offered when "Exclude system drives" is unticked, and the
+      helper refuses to write to it.
+  * macOS:
+    - A helper that macOS has enabled but is not starting, as can follow
+      replacing one version of Imager with another, is registered again
+      automatically. If that fails, Imager says so and offers to retry,
+      rather than asking for an approval already given.
+    - Imager asks for Location permission again, without which macOS
+      withholds the Wi-Fi network name, so the Wi-Fi step fills in the
+      network, offers its password from the keychain and detects a
+      WPA3-only network. Not asked since September 2025.
+    - Before copying the Wi-Fi password from the keychain, Imager says that
+      macOS will ask for an administrator name and password, not Touch ID,
+      and that No means typing it.
+  * Performance data, in full; the change shipped in 2.1.0-rc3:
+    - Drive preparation timings no longer include starting the privileged
+      helper. The first step to need it, the disk clean on Windows or the
+      unmount on Linux, absorbed the launch, elevation prompt included, and
+      could report seconds of work it never did.
+    - The launch is reported as a new helperLaunch event. On Windows its
+      metadata separates the elevation sequence, the user's decision
+      included, from the helper's own start-up.
+    - driveAuthorization times only the device open. It previously ran from
+      the start of drive preparation, so it included the disk clean.
+    - driveOpen is the whole of drive preparation, less any helper launch.
+    - The analysis script charts helperLaunch and driveAuthorization, and
+      the performance README documents both.
+
+ -- Tom Dewey <tom.dewey@raspberrypi.com>  Wed, 09 Dec 2026 13:25:36 +0000
+
+rpi-imager (2.1.0~rc3-1) unstable; urgency=medium
+
+  * Third release candidate for 2.1.0.
+  * Windows:
+    - A board in USB boot mode with no driver bound now offers the USB boot
+      driver as soon as it is plugged in. libusb does not list such a board,
+      so the rc2 offer never appeared (#1804).
+    - A fastboot gadget that never appears for want of a driver is reported
+      as a missing driver rather than a cable fault, including during an
+      automatic bootstrap.
+    - Installing the driver binds a board that is already connected; a
+      replug is needed only if it does not appear.
+  * Performance data:
+    - Starting the privileged helper, elevation prompt included, is reported
+      as its own helperLaunch event instead of inflating the drive clean,
+      open and authorisation timings.
+
+ -- Tom Dewey <tom.dewey@raspberrypi.com>  Wed, 02 Dec 2026 13:14:38 +0000
+
+rpi-imager (2.1.0~rc2-1) unstable; urgency=medium
+
+  * Second release candidate for 2.1.0.
+  * Linux:
+    - The 2.1.0-rc1 AppImage no longer crashes at startup drawing the first
+      OS icon. Imager's static zlib leaked into the dynamic symbol table, and
+      libpng mixed it with the bundled system copy.
+    - Packages ship Imager's own zlib and zstd as their only copies, and the
+      SBOM credits them to Imager rather than to Debian.
+    - The AppImage no longer carries about 28 MB of Qt the interface never
+      loads.
+  * Windows:
+    - Silent installs (/SILENT, /VERYSILENT) skip the USB boot driver, whose
+      trust prompt blocked unattended deployment; /USBDRIVER=1 installs it
+      anyway (#1804).
+    - A board with no USB driver bound now says why it cannot be opened and
+      offers to install the driver.
+    - Qt styles, modules and DLLs the interface never loads are no longer
+      shipped.
+  * macOS:
+    - QML modules the interface never imports are no longer shipped; the app
+      bundle goes from 100 MB to 89 MB.
+  * Build:
+    - Builds are no longer labelled -dirty: libarchive is configured without
+      patching its submodule.
+    - protobuf builds with GCC 15 on Windows, and a Windows tree configured
+      before libarchive 3.8.11 builds again.
+
+ -- Tom Dewey <tom.dewey@raspberrypi.com>  Tue, 01 Dec 2026 13:57:25 +0000
+
+rpi-imager (2.1.0~rc1-1) unstable; urgency=medium
+
+  * Release candidate for 2.1.0, for public beta testing.
+  * Privileged writer:
+    - Imager no longer runs as administrator or root. A small helper,
+      rpi-imager-writer, does the device I/O: an SMAppService helper on macOS,
+      an elevated helper over a named pipe on Windows, and a pkexec helper on
+      Linux. The GUI and CLI stay unprivileged, so AT-SPI keeps working on
+      Linux (#1671), and macOS no longer borrows a descriptor from authopen
+      (#1605).
+    - The helper starts, with its UAC or polkit prompt, only when a write
+      needs it, and only once per run. A dialog explains a macOS helper that
+      needs installing or approving in Login Items, and asks for Full Disk
+      Access at storage selection rather than mid-write.
+    - The helper opens only block devices, and Raspberry Pi USB boot devices,
+      so rpiboot and fastboot work without udev rules. Regular files and
+      boot.img are written in process.
+    - Peers are authenticated: Authenticode pinned to the publisher on
+      Windows, the AppImage's embedded GPG signature on Linux.
+    - Writes go through a zero-copy shared-memory ring and are pipelined to
+      the device's queue depth. Verify reports progress and speed as it
+      hashes.
+    - To write in process, as 2.0 did, set RPI_IMAGER_USE_LEGACY_INPROCESS=1
+      and run elevated, or RPI_IMAGER_USE_LEGACY_AUTHOPEN=1 on macOS.
+    - New CLI options: --benchmark-write and --test-privileged-helper.
+  * OS list and wizard:
+    - An OS may name a licence (eula_url). Imager shows it after OS selection
+      and will not write until it is accepted.
+    - An OS may require a user account ("user_required"): the user step cannot
+      be left empty and customisation cannot be skipped.
+    - A release candidate is now offered its final release by the update
+      check.
+    - Keyboard and screen-reader access throughout the wizard: lists answer
+      Enter before a highlight, Next waits for a choice, disabled controls
+      stay in the tab order, and controls are named and in reading order.
+    - Skip customisation is no longer truncated, and the embedded button row
+      fits narrow screens.
+  * Windows:
+    - Saved secrets (Wi-Fi passphrase, password hash, SSH keys, Connect API
+      key) are sealed with DPAPI for the account; older plaintext values are
+      sealed at startup.
+    - Stop creating an empty folder at the root of the system drive for
+      registry-backed settings.
+    - Check a custom image is readable by opening it, not through ACLs that
+      refused readable files on domain-joined machines (#1776).
+    - Restore the Controlled Folder Access, access-denied and write-protect
+      hints.
+    - Simplified Chinese in the installer; complete zh-TW translation.
+  * Linux:
+    - armhf: devices past 2 GiB no longer fail with "Invalid drive
+      parameter", and RAM-based buffer sizing no longer overflows on a 64-bit
+      kernel.
+  * CLI:
+    - --disable-eject applies to that run only, and an elevated run hands the
+      user's settings files back.
+  * Embedded (Raspberry Pi network installer):
+    - Mount a USB drive before choosing a custom image, so images on a USB
+      drive can be reached, and say so when no drive can be read (#1799).
+  * Fixes:
+    - Drives with 4K logical sectors: the helpers report each drive's real
+      block size instead of 512 bytes, and writes use whole, aligned blocks.
+    - An image whose size is not a whole number of blocks is padded with
+      zeros for the last write, and verified against its own bytes only, so
+      it no longer fails its published SHA-256.
+    - A cache verification still running when the cache file changed is no
+      longer taken for the new file, which wrote a corrupt custom cache.
+    - Fastboot: send the bmap magic the right way round, and have the device
+      hash what it stored.
+  * Build and dependencies:
+    - Qt 6.12.0 on every platform. macOS now needs 14.4 or later; earlier
+      versions stay on 2.0.x.
+    - curl 8.23.0, libarchive 3.8.11, zlib 1.4, protobuf 36.2 with Abseil.
+    - SPDX and CycloneDX SBOMs for every release artefact.
+    - Release files are named imager_<version>.<ext> on every platform.
+    - libgpgme-dev is a build dependency.
+  * Testing:
+    - Tests for the helpers and their wire protocol, and a sandboxed fuzzer
+      for the Linux helper's request loop.
+
+ -- Tom Dewey <tom.dewey@raspberrypi.com>  Thu, 26 Nov 2026 15:24:30 +0000
+
 rpi-imager (2.0.12-1) unstable; urgency=medium
 
   * Embedded (Raspberry Pi network installer):

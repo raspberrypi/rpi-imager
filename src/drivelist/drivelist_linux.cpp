@@ -12,7 +12,9 @@
 
 #include "drivelist.h"
 #include "embedded_config.h"
+#include "../linux/zram_backing.h"
 
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <optional>
@@ -324,7 +326,7 @@ std::optional<QByteArray> executeLsblk()
 // behaviour a user actually meets was the one nothing checked.
 std::vector<DeviceDescriptor> devicesFromLsblkOutput(
     const std::optional<QByteArray>& jsonOutput, bool embeddedMode,
-    const MmcTypeLookup& mmcType)
+    const MmcTypeLookup& mmcType, const std::vector<std::string>& zramBacking = {})
 {
     std::vector<DeviceDescriptor> deviceList;
 
@@ -358,7 +360,8 @@ std::vector<DeviceDescriptor> devicesFromLsblkOutput(
 
     for (const auto& item : blockDevices) {
         auto device = parseBlockDevice(item.toObject(), embeddedMode, mmcType);
-        if (device) {
+        // Never offered, whatever the system-drive filter says.
+        if (device && std::find(zramBacking.begin(), zramBacking.end(), device->device) == zramBacking.end()) {
             deviceList.push_back(std::move(*device));
         }
     }
@@ -368,7 +371,8 @@ std::vector<DeviceDescriptor> devicesFromLsblkOutput(
 
 std::vector<DeviceDescriptor> ListStorageDevices()
 {
-    return devicesFromLsblkOutput(executeLsblk(), ::isEmbeddedMode(), readMmcType);
+    return devicesFromLsblkOutput(executeLsblk(), ::isEmbeddedMode(), readMmcType,
+                                  rpi_imager::linux_zram::backingDevices());
 }
 
 // ============================================================================
@@ -396,6 +400,13 @@ std::vector<DeviceDescriptor> parseLinuxBlockDevices(const std::string& jsonOutp
 std::vector<DeviceDescriptor> parseLinuxBlockDevices(const std::string& jsonOutput, bool embeddedMode)
 {
     return parseLinuxBlockDevices(jsonOutput, {}, embeddedMode);
+}
+
+std::vector<DeviceDescriptor> parseLinuxBlockDevicesWithZramBacking(
+    const std::string& jsonOutput, const std::vector<std::string>& zramBacking)
+{
+    return devicesFromLsblkOutput(QByteArray::fromStdString(jsonOutput), false,
+                                  [](const QString&) { return QString(); }, zramBacking);
 }
 
 std::vector<DeviceDescriptor> devicesWhenLsblkCannotBeRun(bool embeddedMode)

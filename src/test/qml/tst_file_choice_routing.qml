@@ -56,8 +56,7 @@ TestCase {
         wiz = containerComponent.createObject(testCase)
         verify(wiz, "the wizard container was created")
         wiz.overlayRootRef = testCase
-        for (let i = wiz.stepDeviceSelection; i <= wiz.stepDone; i++)
-            wiz.markStepPermissible(i)
+        wiz.furthestStep = wiz.stepDone
         wiz.jumpToStep(wiz.stepOSSelection)
         wiz.customizationSupported = true
         wiz.selectedOsName = osName

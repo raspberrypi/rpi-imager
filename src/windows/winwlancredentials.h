@@ -17,6 +17,7 @@ public:
     virtual QByteArray getSSID();
     virtual QByteArray getPSK();
     virtual QByteArray getPSKForSSID(const QByteArray &ssid);
+    virtual unsigned getAkmsForSSID(const QByteArray &ssid);
 
 protected:
     QByteArray _ssid;

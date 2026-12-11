@@ -6189,3 +6189,10 @@ TEST_CASE("A URL is not handed to the shell", "[platformquirks][windows]")
 }
 
 #endif  // Q_OS_WIN
+
+TEST_CASE("A USB device that is not connected is not missing a driver", "[platformquirks][usb]")
+{
+    // An absent device must not prompt a driver install. No vendor uses
+    // FFFF, so it cannot be on the bus.
+    CHECK_FALSE(PlatformQuirks::isUsbDeviceWithoutDriver(0xFFFF, 0xFFFE));
+}

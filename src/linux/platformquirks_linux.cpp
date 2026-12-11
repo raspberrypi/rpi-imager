@@ -2352,4 +2352,9 @@ bool canReadFile(const QString &path)
     return QFileInfo(path).isReadable();
 }
 
+bool isUsbDeviceWithoutDriver(quint16, quint16)
+{
+    return false;
+}
+
 } // namespace PlatformQuirks

@@ -18,8 +18,21 @@ WizardStepBase {
     
     title: qsTr("Select your storage device")
     showNextButton: true
-    nextButtonEnabled: wizardContainer && wizardContainer.selectedStorageName && wizardContainer.selectedStorageName.length > 0  // Disabled until user selects a storage device
+    // The container holds the choice; this step keeps no copy of it.
+    nextButtonEnabled: !!wizardContainer && wizardContainer.selectedStorageName.length > 0
     
+    // Leaving with access granted after fullDiskAccessDialog was shown.
+    signal accessGranted()
+
+    // False, asking for Full Disk Access, when macOS would refuse the write;
+    // asked here so granting it (macOS reopens the app) costs little.
+    function deviceAccessAllowed() {
+        if (!ImageWriterSingleton.fullDiskAccessDenied())
+            return true
+        fullDiskAccessDialog.open()
+        return false
+    }
+
     // Forward the nextClicked signal as next() function
     // Only auto-advance if no system drive confirmation dialog is needed
     function next() {
@@ -59,7 +72,7 @@ WizardStepBase {
     }
     
     property alias dstlist: dstlist
-    property string selectedDeviceName: ""
+    readonly property string chosenDevice: nextButtonEnabled ? wizardContainer.selectedStorageDevice : ""
     property bool hasValidStorageOptions: false
     property bool hasAnyDevices: false
     property bool hasOnlyReadOnlyDevices: false
@@ -76,6 +89,23 @@ WizardStepBase {
         
         // Initialize hasValidStorageOptions
         root.updateStorageStatus()
+        root.restoreSelection()
+    }
+
+    // Back and forward rebuilds this step, while the container still holds
+    // the choice and so enables Next. Show which drive that is; by device,
+    // because two drives can share a name.
+    function restoreSelection() {
+        var c = root.wizardContainer
+        if (!c || !c.selectedStorageName || !c.selectedStorageDevice || dstlist.currentIndex >= 0)
+            return
+        var model = dstlist.model
+        for (var i = 0; model && i < model.rowCount(); i++) {
+            if (model.data(model.index(i, 0), 0x101) === c.selectedStorageDevice) {
+                dstlist.currentIndex = i
+                return
+            }
+        }
     }
     
     // Watch for device removal - when selectedStorageName becomes empty, clear the currentIndex
@@ -84,10 +114,7 @@ WizardStepBase {
         target: root.wizardContainer
         function onSelectedStorageNameChanged() {
             if (!root.wizardContainer.selectedStorageName || root.wizardContainer.selectedStorageName.length === 0) {
-                // Device was removed - clear the visual selection and ensure next button is disabled
                 dstlist.currentIndex = -1
-                root.selectedDeviceName = ""
-                root.nextButtonEnabled = false
             }
         }
     }
@@ -233,6 +260,7 @@ WizardStepBase {
             // Update storage status when device list changes
             onCountChanged: {
                 root.updateStorageStatus()
+                root.restoreSelection()
             }
             
             // No storage devices or no valid options message (visually hidden, for screen readers only)
@@ -382,7 +410,19 @@ WizardStepBase {
             Accessible.name: dstitem.description + ". " + ImageWriterSingleton.formatSize(parseFloat(dstitem.size)) + (dstitem.mountpoints.length > 0 ? ". " + qsTr("Mounted as %1").arg(dstitem.mountpoints.join(", ")) : "") + (dstitem.unselectable ? ". " + qsTr("Read-only") : "")
             Accessible.focusable: true
             Accessible.ignored: false
-            
+            Accessible.selectable: !dstitem.unselectable
+            // The chosen drive, not the highlight the arrow keys move.
+            Accessible.selected: root.chosenDevice !== "" && root.chosenDevice === dstitem.device
+            // Switch access and voice control select by action, not by key.
+            Accessible.onPressAction: dstitem.activate()
+
+            function activate() {
+                if (!dstitem.unselectable) {
+                    dstlist.currentIndex = dstitem.index
+                    root.selectDstItem(dstitem)
+                }
+            }
+
             // Function called by keyboard selection
             function selectDrive() {
                 if (!unselectable) {
@@ -416,12 +456,7 @@ WizardStepBase {
                     cursorShape: dstitem.unselectable ? Qt.ForbiddenCursor : Qt.PointingHandCursor
                     enabled: !dstitem.unselectable
                     
-                    onClicked: {
-                        if (!dstitem.unselectable) {
-                            dstlist.currentIndex = dstitem.index
-                            root.selectDstItem(dstitem)
-                        }
-                    }
+                    onClicked: dstitem.activate()
                     
                     onDoubleClicked: {
                         if (!dstitem.unselectable) {
@@ -546,7 +581,7 @@ WizardStepBase {
         } else {
             ImageWriterSingleton.setDst(dstitem.device, dstitem.size)
         }
-        selectedDeviceName = dstitem.description || dstitem.device
+        root.wizardContainer.selectedStorageDevice = dstitem.device
         root.wizardContainer.selectedStorageName = dstitem.description || dstitem.device
         // Drives the org-mode branch in the Pi Connect customisation step
         // (device-identity registration vs. auth-key minting).  rpiboot
@@ -560,8 +595,7 @@ WizardStepBase {
         if (typeof ImageWriterSingleton.discardOrgMintedConnectToken === "function")
             ImageWriterSingleton.discardOrgMintedConnectToken()
 
-        // Do not auto-advance; enable Next
-        root.nextButtonEnabled = true
+        // Does not advance; Next is for that.
     }
     
     // Select drive by model index (used when delegate item is not available,
@@ -711,6 +745,12 @@ WizardStepBase {
         }
     }
 
+    FullDiskAccessDialog {
+        id: fullDiskAccessDialog
+        overlayParent: root.wizardContainer && root.wizardContainer.overlayRootRef ? root.wizardContainer.overlayRootRef : (root.Window.window ? root.Window.window.overlayRootItem : null)
+        onGranted: root.accessGranted()
+    }
+
     // Confirmation when selecting a system drive: type the exact name
     ConfirmSystemDriveDialog {
         id: systemDriveConfirm
@@ -718,7 +758,7 @@ WizardStepBase {
         overlayParent: root.wizardContainer && root.wizardContainer.overlayRootRef ? root.wizardContainer.overlayRootRef : (root.Window.window ? root.Window.window.overlayRootItem : null)
         onConfirmed: {
             ImageWriterSingleton.setDst(systemDriveConfirm.device, systemDriveConfirm.deviceSize)
-            root.selectedDeviceName = systemDriveConfirm.driveName || systemDriveConfirm.device
+            root.wizardContainer.selectedStorageDevice = systemDriveConfirm.device
             root.wizardContainer.selectedStorageName = systemDriveConfirm.driveName || systemDriveConfirm.device
             root.wizardContainer.targetIsFastboot = false
             if (typeof ImageWriterSingleton.discardOrgMintedConnectToken === "function")
@@ -726,8 +766,6 @@ WizardStepBase {
             // Re-enable filtering after selection via confirmation path
             filterSystemDrives.checked = true
             // updateStorageStatus will be called via onCheckedChanged
-            // Enable Next
-            root.nextButtonEnabled = true
             // Auto-advance after explicit confirmation on a system drive
             root.next()
         }

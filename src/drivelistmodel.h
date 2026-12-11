@@ -72,17 +72,6 @@ public:
     void setRpibootEnabled(bool enabled);
 
     /**
-     * @brief Get child devices (e.g., APFS volumes) for a given device path
-     * 
-     * This avoids re-scanning the drive list during unmount operations.
-     * Returns cached child devices from the last drive list poll.
-     * 
-     * @param device Device path (e.g., "/dev/disk6")
-     * @return List of child device paths, empty if device not found
-     */
-    Q_INVOKABLE QStringList getChildDevices(const QString &device) const;
-    
-    /**
      * @brief Get the last enumeration error message
      * 
      * Returns the error message from the most recent failed drive enumeration,
@@ -128,6 +117,7 @@ signals:
     void deviceRemoved(const QString &device);
     void eventDriveListPoll(quint32 durationMs);
     void connectedRpibootChipsChanged(const QStringList &chips);
+    void usbBootDeviceWithoutDriver();
     
     /**
      * @brief Emitted when the lastError property changes

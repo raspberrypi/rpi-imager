@@ -56,7 +56,8 @@ BaseDialog {
     // Dialog content goes directly into the BaseDialog's contentLayout
     FocusableHeading {
         id: titleText
-        text: qsTr("Keychain Access")
+        objectName: "keychainTitle"
+        text: qsTr("Fill in the Wi-Fi password?")
         font.pointSize: Style.fontSizeHeading
         font.family: Style.fontFamilyBold
         font.bold: true
@@ -66,7 +67,7 @@ BaseDialog {
 
     FocusableText {
         id: descriptionText
-        text: qsTr("Would you like to prefill the Wi‑Fi password from the system keychain?")
+        text: qsTr("Raspberry Pi Imager can copy the password for your current Wi-Fi network from this Mac's keychain.")
         wrapMode: Text.WordWrap
         color: Style.textDescriptionColor
         font.pointSize: Style.fontSizeDescription
@@ -75,7 +76,8 @@ BaseDialog {
 
     FocusableText {
         id: subText
-        text: qsTr("This will require administrator authentication on macOS.")
+        objectName: "keychainHint"
+        text: qsTr("macOS will then ask for an administrator name and password. It does not offer Touch ID for this. Choose No to type the Wi-Fi password yourself.")
         wrapMode: Text.WordWrap
         color: Style.textMetadataColor
         font.pointSize: Style.fontSizeSmall
@@ -92,7 +94,7 @@ BaseDialog {
             id: noButton
             objectName: "keychainNoButton"
             text: CommonStrings.no
-            accessibleDescription: qsTr("Skip keychain access and manually enter the Wi-Fi password")
+            accessibleDescription: qsTr("Leave the keychain alone and type the Wi-Fi password yourself")
             Layout.preferredWidth: 80
             activeFocusOnTab: true
             onClicked: {
@@ -106,7 +108,7 @@ BaseDialog {
             id: yesButton
             objectName: "keychainYesButton"
             text: CommonStrings.yes
-            accessibleDescription: qsTr("Retrieve the Wi-Fi password from the system keychain using administrator authentication")
+            accessibleDescription: qsTr("Copy the Wi-Fi password from the keychain. macOS will ask for an administrator name and password")
             Layout.preferredWidth: 80
             activeFocusOnTab: true
             onClicked: {

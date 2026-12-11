@@ -34,6 +34,8 @@ TestCase {
         id: containerStub
         // WizardStepBase reads this on every step.
         property string networkInfoText: ""
+        property string selectedOsId: ""
+        property string selectedOsName: ""
         property bool ccRpiAvailable: false
         property var customizationSettings: settingsStub
         property bool customizationSupported: true
