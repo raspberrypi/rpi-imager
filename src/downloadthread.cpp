@@ -18,6 +18,7 @@
 #include "timeout_utils.h"
 #include "platformquirks.h"
 #include "privileged_io_glue.h"
+#include "helper_failure_text.h"
 #include "privileged_io/privileged_writer.h"
 #include "drivelist/drivelist.h"
 #include <fstream>
@@ -69,31 +70,7 @@ QByteArray DownloadThread::_proxy;
 
 QString DownloadThread::helperFailureText(int code, const QString &detail)
 {
-    namespace proto = rpi_imager::privileged::proto;
-    switch (code) {
-    case proto::ERROR_HELPER_INSTALL_REJECTED:
-        return tr("Raspberry Pi Imager was not given permission to write to "
-                  "the storage device. Nothing has been written.");
-    case proto::ERROR_DEVICE_DISCONNECTED:
-        return tr("The part of Raspberry Pi Imager that writes to storage "
-                  "devices stopped unexpectedly. Nothing has been written.");
-    case proto::ERROR_HELPER_UNSAFE_LOCATION:
-        return tr("Raspberry Pi Imager is in a folder that other people on this "
-                  "computer can change, so it will not ask for permission to write "
-                  "to storage devices. Nothing has been written.\n\n"
-                  "Move Raspberry Pi Imager to a folder only you can change, such as "
-                  "your home folder, and try again.\n\n"
-                  "Detail: %1").arg(detail);
-#ifndef Q_OS_DARWIN
-    // macOS has a dialog for this, opened by the caller.
-    case proto::ERROR_HELPER_NOT_INSTALLED:
-        return tr("Raspberry Pi Imager could not start the part of itself that "
-                  "writes to storage devices. Nothing has been written.\n\n"
-                  "Detail: %1").arg(detail);
-#endif
-    default:
-        return {};
-    }
+    return rpi_imager::helperFailureText(code, detail);
 }
 
 QString DownloadThread::bottleneckStatusText(BottleneckState state)

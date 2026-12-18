@@ -7,6 +7,9 @@
 #include "drivelist/drivelist.h"
 #include "disk_formatter.h"
 #include "platformquirks.h"
+#include "privileged_io_glue.h"
+#include "privileged_io/privileged_writer.h"
+#include "helper_failure_text.h"
 #include <QDebug>
 #include <QProcess>
 #include <QTemporaryFile>
@@ -58,49 +61,11 @@ void DriveFormatThread::run()
     }
 #endif
 
-#ifdef Q_OS_LINUX
-    // Linux-specific: Check permissions
-    if (::access(_device.constData(), W_OK) != 0)
-    {
-        emit error(tr("Cannot format device: insufficient permissions. Please run with elevated privileges (sudo)."));
+    if (!prepareDevice())
         return;
-    }
-#endif
 
-#ifdef Q_OS_WIN
-    // Windows-specific disk preparation
-    emit preparationStatusUpdate(tr("Preparing disk for formatting..."));
-    
-    // Clean disk with diskpart utility (standardized to 60s timeout with 3 retries, always unmount volumes)
-    emit preparationStatusUpdate(tr("Cleaning disk..."));
-    auto diskpartResult = DiskpartUtil::cleanDisk(_device, std::chrono::seconds(60), 3, DiskpartUtil::VolumeHandling::UnmountFirst);
-    if (!diskpartResult.success)
-    {
-        emit error(diskpartResult.errorMessage);
-        return;
-    }
-#endif
-
-    // Common formatting logic for all platforms
     qDebug() << "Formatting device" << _device << "with cross-platform implementation";
     emit preparationStatusUpdate(tr("Writing filesystem..."));
-
-    // Unmount the device before formatting (needed for macOS and Linux)
-#if defined(Q_OS_DARWIN) || defined(Q_OS_LINUX)
-    // Use block device path for unmount (e.g., /dev/disk on macOS, not /dev/rdisk)
-    QString unmountPath = PlatformQuirks::getEjectDevicePath(QString::fromLatin1(_device));
-    qDebug() << "Unmounting:" << unmountPath;
-    PlatformQuirks::DiskResult unmountResult = PlatformQuirks::unmountDisk(unmountPath);
-    if (unmountResult != PlatformQuirks::DiskResult::Success) {
-        qDebug() << "Unmount failed with result:" << static_cast<int>(unmountResult);
-#ifdef Q_OS_DARWIN
-        emit error(tr("Failed to unmount disk '%1'. Please close any applications using the disk and try again.").arg(unmountPath));
-#else
-        emit error(tr("Failed to unmount disk '%1'.").arg(unmountPath));
-#endif
-        return;
-    }
-#endif
 
 #ifdef Q_OS_LINUX
     // Get device size for logging
@@ -125,6 +90,90 @@ void DriveFormatThread::run()
         qDebug() << "Cross-platform disk formatter succeeded in" << formatDurationMs << "ms";
         emit success();
     }
+}
+
+// The same preparation a write does, through the same privileged writer: the
+// app itself may not be allowed to touch the device.
+bool DriveFormatThread::prepareDevice()
+{
+    namespace proto = rpi_imager::privileged::proto;
+    auto &writer = rpi_imager::getProcessPrivilegedWriter();
+
+    // The helper starts on the first privileged call; the prompt comes then.
+    auto announcePermissionPrompt = [&] {
+        if (!writer.helperActive()) {
+            emit preparationStatusUpdate(
+                tr("Waiting for your permission to write to the storage device..."));
+        }
+    };
+    auto reportHelperFailure = [&](const rpi_imager::privileged::proto_ns::ErrorInfo &err) {
+        qDebug() << "Privileged call failed:" << QString::fromStdString(err.detail())
+                 << "(code" << err.code() << ")";
+#ifdef Q_OS_DARWIN
+        if (err.code() == proto::ERROR_HELPER_NOT_INSTALLED) {
+            emit privilegedHelperRequired();
+            emit error(tr("Raspberry Pi Imager cannot write to storage devices "
+                          "because the privileged helper is not available."));
+            return true;
+        }
+#endif
+        const QString text = rpi_imager::helperFailureText(
+            err.code(), QString::fromStdString(err.detail()));
+        if (text.isEmpty())
+            return false;
+        emit error(text);
+        return true;
+    };
+
+#ifdef Q_OS_LINUX
+    // Only an in-process format opens the device as this user.
+    if (writer.backend() != rpi_imager::privileged::BackendKind::LinuxPolkit
+        && ::access(_device.constData(), W_OK) != 0)
+    {
+        emit error(tr("Cannot format device: insufficient permissions. Please run with elevated privileges (sudo)."));
+        return false;
+    }
+#endif
+
+#ifdef Q_OS_WIN
+    emit preparationStatusUpdate(tr("Cleaning disk..."));
+    announcePermissionPrompt();
+    const auto helperClean = writer.cleanDisk(_device.toStdString());
+    if (helperClean.ok)
+        return true;
+    if (helperClean.error.code() != proto::ERROR_NOT_IMPLEMENTED) {
+        if (!reportHelperFailure(helperClean.error))
+            emit error(tr("Failed to clean disk '%1'. Please close any applications using the disk and try again.")
+                           .arg(QString::fromLatin1(_device)));
+        return false;
+    }
+
+    // No helper: diskpart, which needs this process to be elevated.
+    auto diskpartResult = DiskpartUtil::cleanDisk(_device, std::chrono::seconds(60), 3, DiskpartUtil::VolumeHandling::UnmountFirst);
+    if (!diskpartResult.success)
+    {
+        emit error(diskpartResult.errorMessage);
+        return false;
+    }
+    return true;
+#else
+    // Block device path for unmount (e.g., /dev/disk on macOS, not /dev/rdisk)
+    const QString unmountPath = PlatformQuirks::getEjectDevicePath(QString::fromLatin1(_device));
+    qDebug() << "Unmounting:" << unmountPath;
+    emit preparationStatusUpdate(tr("Unmounting drive..."));
+    announcePermissionPrompt();
+    const auto unmountResult = writer.unmount(unmountPath.toStdString());
+    if (unmountResult.ok)
+        return true;
+    if (reportHelperFailure(unmountResult.error))
+        return false;
+#ifdef Q_OS_DARWIN
+    emit error(tr("Failed to unmount disk '%1'. Please close any applications using the disk and try again.").arg(unmountPath));
+#else
+    emit error(tr("Failed to unmount disk '%1'.").arg(unmountPath));
+#endif
+    return false;
+#endif
 }
 
 QString DriveFormatThread::formatErrorToString(rpi_imager::FormatError error)

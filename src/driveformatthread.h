@@ -23,9 +23,11 @@ signals:
     void error(QString msg);
     void preparationStatusUpdate(QString msg);
     void eventDriveFormat(quint32 durationMs, bool success);
+    void privilegedHelperRequired();
 
 protected:
     QByteArray _device;
+    bool prepareDevice();
     std::uint64_t getDeviceSize(const QByteArray &device);
     QString formatErrorToString(rpi_imager::FormatError error);
 };

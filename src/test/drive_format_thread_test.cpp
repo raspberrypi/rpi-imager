@@ -20,6 +20,10 @@
 
 #include "driveformatthread.h"
 #include "disk_formatter.h"
+#include "helper_failure_text.h"
+#include "platformquirks.h"
+#include "privileged_io_glue.h"
+#include "recording_privileged_writer.h"
 
 #include <QSet>
 #include <QCoreApplication>
@@ -90,6 +94,11 @@ Outcome runToCompletion(DriveFormatThread &t)
 
 } // namespace
 
+rpi_imager::privileged::IPrivilegedWriter &rpi_imager::getProcessPrivilegedWriter()
+{
+    return rpi_test::recordingWriter();
+}
+
 // ══════════════════════════════════════════════════════════════
 // Refusing rather than half-formatting
 // ══════════════════════════════════════════════════════════════
@@ -106,9 +115,8 @@ TEST_CASE("Formatting a device that does not exist is refused", "[format]")
 
 TEST_CASE("Formatting a path the user cannot write is refused", "[format]")
 {
-    // The common case on Linux: the card is there, but the app was not
-    // started with the rights to write to it. The user needs to be told
-    // that, not left with a partially wiped card.
+    // Without the helper, the app writes the card itself: if it cannot, the
+    // user needs to be told that, not left with a partially wiped card.
     QTemporaryDir dir;
     REQUIRE(dir.isValid());
     const QString path = QDir(dir.path()).filePath(QStringLiteral("readonly.img"));
@@ -284,6 +292,135 @@ TEST_CASE("A cancelled format is not reported as a fault", "[format]")
     INFO("message: " << msg.toStdString());
     CHECK_THAT(msg.toStdString(), ContainsSubstring("ancel"));
 }
+
+// ══════════════════════════════════════════════════════════════
+// Preparing the card through the privileged writer (#1815)
+// ══════════════════════════════════════════════════════════════
+
+namespace {
+
+using rpi_test::RecordingPrivilegedWriter;
+namespace proto = rpi_imager::privileged::proto;
+
+// Too small to format: only the preparation is under test.
+struct ScratchTarget
+{
+    QTemporaryDir dir;
+    QString path;
+    ScratchTarget()
+    {
+        REQUIRE(dir.isValid());
+        path = QDir(dir.path()).filePath(QStringLiteral("card.img"));
+        QFile f(path);
+        REQUIRE(f.open(QIODevice::WriteOnly));
+        f.write(QByteArray(1024, '\0'));
+    }
+};
+
+struct WriterScript
+{
+    explicit WriterScript(const RecordingPrivilegedWriter::Script &s = RecordingPrivilegedWriter::Script())
+    {
+        rpi_test::recordingWriter().reset(s);
+    }
+    ~WriterScript() { rpi_test::recordingWriter().reset(); }
+};
+
+#ifdef Q_OS_WIN
+const QByteArray kWinDevice("\\\\.\\PhysicalDrive999");
+#endif
+
+} // namespace
+
+#ifdef Q_OS_WIN
+TEST_CASE("Erase asks the helper to clean the disk", "[format][privileged]")
+{
+    RecordingPrivilegedWriter::Script script;
+    script.cleanSupported = true;
+    WriterScript scripted(script);
+
+    TestableFormatThread t(kWinDevice);
+    const Outcome out = runToCompletion(t);
+
+    const auto cleaned = rpi_test::recordingWriter().cleaned();
+    REQUIRE(cleaned.size() == 1);
+    CHECK(cleaned[0] == kWinDevice.toStdString());
+    for (const QString &e : out.errors)
+        CHECK_THAT(e.toStdString(), !ContainsSubstring("diskpart", Catch::CaseSensitive::No));
+}
+
+TEST_CASE("A refused prompt stops an erase and says so", "[format][privileged]")
+{
+    RecordingPrivilegedWriter::Script script;
+    script.cleanFails = proto::ERROR_HELPER_INSTALL_REJECTED;
+    WriterScript scripted(script);
+
+    TestableFormatThread t(kWinDevice);
+    const Outcome out = runToCompletion(t);
+
+    CHECK_FALSE(out.succeeded);
+    REQUIRE(out.errors.size() == 1);
+    CHECK(out.errors[0].toStdString()
+          == rpi_imager::helperFailureText(proto::ERROR_HELPER_INSTALL_REJECTED, {}).toStdString());
+}
+#else
+TEST_CASE("Erase unmounts through the privileged writer", "[format][privileged]")
+{
+    ScratchTarget target;
+    WriterScript scripted;
+
+    TestableFormatThread t(target.path.toUtf8());
+    runToCompletion(t);
+
+    const auto unmounted = rpi_test::recordingWriter().unmounted();
+    REQUIRE(unmounted.size() == 1);
+    CHECK(QString::fromStdString(unmounted[0])
+          == PlatformQuirks::getEjectDevicePath(target.path));
+}
+
+TEST_CASE("A refused prompt stops an erase and says so", "[format][privileged]")
+{
+    ScratchTarget target;
+    RecordingPrivilegedWriter::Script script;
+    script.unmountFails = proto::ERROR_HELPER_INSTALL_REJECTED;
+    WriterScript scripted(script);
+
+    TestableFormatThread t(target.path.toUtf8());
+    const Outcome out = runToCompletion(t);
+
+    CHECK_FALSE(out.succeeded);
+    REQUIRE(out.errors.size() == 1);
+    CHECK(out.errors[0].toStdString()
+          == rpi_imager::helperFailureText(proto::ERROR_HELPER_INSTALL_REJECTED, {}).toStdString());
+
+    // Nothing was written to it.
+    QFile check(target.path);
+    REQUIRE(check.open(QIODevice::ReadOnly));
+    CHECK(check.readAll() == QByteArray(1024, '\0'));
+}
+#endif
+
+#ifdef Q_OS_LINUX
+TEST_CASE("With the helper, an erase does not need the user to write the card",
+          "[format][privileged]")
+{
+    // Writable only through the helper, like a real card.
+    ScratchTarget target;
+    rpi_test::DeniedAccess denied(target.path, rpi_test::DeniedAccess::Write);
+    REQUIRE_DENIED(denied);
+
+    RecordingPrivilegedWriter::Script script;
+    script.kind = rpi_imager::privileged::BackendKind::LinuxPolkit;
+    WriterScript scripted(script);
+
+    TestableFormatThread t(target.path.toUtf8());
+    const Outcome out = runToCompletion(t);
+
+    CHECK(rpi_test::recordingWriter().unmounted().size() == 1);
+    for (const QString &e : out.errors)
+        CHECK_THAT(e.toStdString(), !ContainsSubstring("sudo"));
+}
+#endif
 
 int main(int argc, char *argv[])
 {

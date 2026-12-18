@@ -473,7 +473,7 @@ set(SOURCES_BASE ${PLATFORM_SOURCES} "main.cpp"
     "customization_generator.cpp" "platformhelper.cpp" "suspend_inhibitor.cpp" "secureboot.cpp" "secureboot_crypto_common.cpp" "asynccachewriter.cpp" "ringbuffer.cpp"
     "performancestats.cpp" "curlnetworkconfig.cpp" "curlfetcher.cpp" "writeprogresswatchdog.cpp"
     "oslistparser.cpp" "imagesizeparser.cpp" "model_row_diff.cpp" "network_poll_action.cpp" "github_keys.cpp" "connect_device_signin.cpp" "dependencies/qrcodegen/qrcodegen.cpp" "eeprom_repo_override.cpp"
-    "local_shim_backend.cpp" "privileged_io_glue.cpp"
+    "local_shim_backend.cpp" "privileged_io_glue.cpp" "helper_failure_text.cpp"
     "privileged_helper_diagnostic.cpp"
     "file_operations_benchmark.cpp")
 

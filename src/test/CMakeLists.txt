@@ -2823,6 +2823,7 @@ find_package(Qt6 QUIET COMPONENTS QuickTest)
 # secure-boot helpers -- so both targets below share the list.
 set(RPI_DOWNLOAD_PIPELINE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../downloadthread.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../helper_failure_text.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../devicewrapper.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../devicewrapperpartition.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../devicewrapperblockcacheentry.cpp
@@ -2898,11 +2899,16 @@ add_executable(drive_format_thread_test
     ${CMAKE_CURRENT_SOURCE_DIR}/../driveformatthread.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../disk_formatter.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../file_operations.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../helper_failure_text.cpp
+    # Behind recording_privileged_writer.h, which stands in for the glue.
+    ${CMAKE_CURRENT_SOURCE_DIR}/../local_shim_backend.cpp
     ${PLATFORM_FILE_OPS}
     ${DRIVELIST_PLATFORM_SOURCES}
     ${PLATFORMQUIRKS_SOURCES}
     drive_format_thread_test.cpp
 )
+
+target_link_libraries(drive_format_thread_test PRIVATE privileged_io)
 
 set_target_properties(drive_format_thread_test PROPERTIES AUTOMOC ON)
 
