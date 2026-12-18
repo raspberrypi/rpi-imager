@@ -1250,6 +1250,8 @@ void ImageWriter::_startConfiguredWrite()
         connect(dft, SIGNAL(success()), _thread, SLOT(start()));
         connect(dft, SIGNAL(error(QString)), SLOT(onError(QString)));
         connect(dft, SIGNAL(preparationStatusUpdate(QString)), SLOT(onPreparationStatusUpdate(QString)));
+        connect(dft, &DriveFormatThread::privilegedHelperRequired,
+                this, &ImageWriter::refreshPrivilegedHelperState);
         connect(dft, &DriveFormatThread::eventDriveFormat,
                 this, [this](quint32 durationMs, bool success){
                     _performanceStats->recordEvent(PerformanceStats::EventType::DriveFormat, durationMs, success);
@@ -1857,6 +1859,8 @@ void ImageWriter::startWrite()
         connect(dft, SIGNAL(success()), SLOT(onSuccess()));
         connect(dft, SIGNAL(error(QString)), SLOT(onError(QString)));
         connect(dft, SIGNAL(preparationStatusUpdate(QString)), SLOT(onPreparationStatusUpdate(QString)));
+        connect(dft, &DriveFormatThread::privilegedHelperRequired,
+                this, &ImageWriter::refreshPrivilegedHelperState);
         connect(dft, &DriveFormatThread::eventDriveFormat,
                 this, [this](quint32 durationMs, bool success){
                     _performanceStats->recordEvent(PerformanceStats::EventType::DriveFormat, durationMs, success);
