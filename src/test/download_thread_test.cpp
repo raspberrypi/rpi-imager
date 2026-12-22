@@ -37,6 +37,7 @@ using rpi_imager::TimeoutDefaults::kHardTimeoutSeconds;
 #include "faulty_block_device.h"
 #include "devicewrapper.h"
 #include "devicewrapperfatpartition.h"
+#include "rpi_boot_paths.h"
 #include <unistd.h>
 #include <cerrno>
 #include <cstring>
@@ -3352,6 +3353,102 @@ bool plantInBootPartition(const QString &devicePath, const QString &name,
         return false;
     fat->writeFile(name, contents);
     return true;
+}
+
+TEST_CASE("DownloadThread honours os_prefix when writing cmdline.txt",
+          "[download][customise][os_prefix]")
+{
+    // Tryboot A/B images (Ubuntu 26.04.1, Raspberry Pi OS Bookworm with
+    // os_prefix=current/, etc.) make the bootloader read the kernel
+    // command line from <prefix>cmdline.txt. Writing to a bare
+    // cmdline.txt at the partition root silently does not take effect on
+    // boot (upstream issue #1821).
+    if (!rpi_test::haveFatFormatter())
+        SKIP(rpi_test::noFatFormatterReason());
+
+    ScratchDir scratch;
+    const QString source = scratch.filePath(QStringLiteral("osprefix-src.img"));
+    REQUIRE(buildPartitionedImage(source, 48));
+
+    // Plant the Tryboot layout: [all] os_prefix=current/, and a seed
+    // cmdline under current/cmdline.txt.
+    const QByteArray config = "[all]\nos_prefix=current/\n";
+    REQUIRE(plantInBootPartition(source, QStringLiteral("config.txt"), config));
+    const QByteArray seedCmdline =
+        "console=serial0,115200 root=LABEL=writable rootfstype=ext4 rootwait";
+    REQUIRE(plantInBootPartition(source, QStringLiteral("current/cmdline.txt"),
+                                 seedCmdline));
+
+    const QString dest = scratch.filePath(QStringLiteral("osprefix-dest.img"));
+    REQUIRE(writeFile(dest, QByteArray(56 * 1024 * 1024, '\0')));
+
+    DownloadThread dt(QUrl::fromLocalFile(source).toEncoded(), dest.toUtf8(), QByteArray());
+    dt.setVerifyEnabled(false);
+    dt.setImageCustomisation(QByteArray(), " cfg80211.ieee80211_regdom=US",
+                             QByteArray(), QByteArray(), QByteArray(),
+                             "systemd", ImageOptions::AdvancedOptions());
+
+    const Outcome outcome = runToCompletion(dt, kWriteTimeoutMs);
+    INFO("error: " << outcome.errorMessage.toStdString());
+    REQUIRE(outcome.finished);
+    REQUIRE(outcome.succeeded);
+
+    // The appended cmdline must land on current/cmdline.txt next to the
+    // seed line, not at a bare cmdline.txt the bootloader never reads.
+    const QByteArray written =
+        readFromBootPartition(dest, QStringLiteral("current/cmdline.txt"));
+    INFO("current/cmdline.txt: " << QString::fromUtf8(written).toStdString());
+    CHECK(written.contains("root=LABEL=writable"));
+    CHECK(written.contains("cfg80211.ieee80211_regdom=US"));
+
+    // No bare cmdline.txt should have been created at the root.
+    const QByteArray rootCmdline =
+        readFromBootPartition(dest, QStringLiteral("cmdline.txt"));
+    CHECK(rootCmdline.isEmpty());
+}
+
+TEST_CASE("rpi_boot::cmdlineFilePath resolves os_prefix and rejects traversal",
+          "[download][customise][os_prefix][unit]")
+{
+    using rpi_boot::cmdlineFilePath;
+
+    // No prefix: the bare default name.
+    CHECK(cmdlineFilePath("") == QStringLiteral("cmdline.txt"));
+    CHECK(cmdlineFilePath("# nothing interesting\n") == QStringLiteral("cmdline.txt"));
+
+    // os_prefix at the top is unconditional and picked up.
+    CHECK(cmdlineFilePath("os_prefix=current/\n")
+          == QStringLiteral("current/cmdline.txt"));
+    CHECK(cmdlineFilePath("[all]\nos_prefix=current/\n")
+          == QStringLiteral("current/cmdline.txt"));
+
+    // A prefix given without the trailing slash is normalised; a leading
+    // slash is stripped.
+    CHECK(cmdlineFilePath("os_prefix=current\n")
+          == QStringLiteral("current/cmdline.txt"));
+    CHECK(cmdlineFilePath("os_prefix=/current/\n")
+          == QStringLiteral("current/cmdline.txt"));
+
+    // CRLF and inline # comments do not leak into the resolved path.
+    CHECK(cmdlineFilePath("os_prefix=current/ # Tryboot A/B\r\n")
+          == QStringLiteral("current/cmdline.txt"));
+
+    // Directives inside a non-[all] filter are ignored, so unrelated
+    // hardware sections never misdirect the write.
+    CHECK(cmdlineFilePath("[pi4]\nos_prefix=pi4/\n")
+          == QStringLiteral("cmdline.txt"));
+    CHECK(cmdlineFilePath("os_prefix=current/\n[pi4]\nos_prefix=pi4/\n")
+          == QStringLiteral("current/cmdline.txt"));
+
+    // Path traversal in the prefix falls back to the default.
+    CHECK(cmdlineFilePath("os_prefix=../etc/\n") == QStringLiteral("cmdline.txt"));
+
+    // cmdline= renames the file inside the prefix; a value with a slash
+    // is refused back to the default name.
+    CHECK(cmdlineFilePath("os_prefix=current/\ncmdline=cmdline-alt.txt\n")
+          == QStringLiteral("current/cmdline-alt.txt"));
+    CHECK(cmdlineFilePath("os_prefix=current/\ncmdline=../secret\n")
+          == QStringLiteral("current/cmdline.txt"));
 }
 
 TEST_CASE("A slow read-back keeps saying how slowly it is reading",
