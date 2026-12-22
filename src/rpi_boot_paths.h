@@ -41,7 +41,7 @@ inline QString cmdlineFilePath(const QByteArray &config)
         // Strip trailing CR: config.txt round-tripped through Windows tools
         // is CRLF, and a bare '\r' at the end of a value would be read as
         // part of os_prefix and never match any real directory on the card.
-        while (!line.isEmpty() && line.endsWith('\r'))
+        if (!line.isEmpty() && line.endsWith('\r'))
             line.chop(1);
 
         // Strip inline '#' comments: "os_prefix=current/  # A/B" must not
@@ -94,11 +94,10 @@ inline QString cmdlineFilePath(const QByteArray &config)
     // cmdline= overrides the filename, but only as a bare filename inside
     // the prefix: a value with a slash, '.' or '..' is treated as garbled
     // and the default name is used instead.
-    QByteArray name = cmdlineName.isEmpty() ? QByteArray("cmdline.txt") : cmdlineName;
-    if (name.contains('/') || name == "." || name == "..")
-        name = "cmdline.txt";
+    if (cmdlineName.isEmpty() || cmdlineName.contains('/') || cmdlineName == "." || cmdlineName == "..")
+        cmdlineName = "cmdline.txt";
 
-    return QString::fromUtf8(prefix + name);
+    return QString::fromUtf8(prefix + cmdlineName);
 }
 
 } // namespace rpi_boot
