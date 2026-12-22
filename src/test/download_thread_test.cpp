@@ -1030,7 +1030,7 @@ TEST_CASE("DownloadThread writes cmdline and firstrun into the boot partition",
 
     DownloadThread dt(QUrl::fromLocalFile(source).toEncoded(), dest.toUtf8(), QByteArray());
     dt.setVerifyEnabled(false);
-    dt.setImageCustomisation(QByteArray(), " quiet splash", firstrun, QByteArray(), QByteArray(),
+    dt.setImageCustomisation(QByteArray(), "quiet splash", firstrun, QByteArray(), QByteArray(),
                              "systemd", ImageOptions::AdvancedOptions());
 
     const Outcome outcome = runToCompletion(dt, kWriteTimeoutMs);
@@ -1047,6 +1047,48 @@ TEST_CASE("DownloadThread writes cmdline and firstrun into the boot partition",
     const QByteArray cmdline = readFromBootPartition(dest, QStringLiteral("cmdline.txt"));
     INFO("cmdline.txt: " << QString::fromUtf8(cmdline).toStdString());
     CHECK(cmdline.startsWith("console=tty1 root=PARTUUID=0123-02 rootwait quiet splash"));
+}
+
+TEST_CASE("DownloadThread separates appended cmdline options with one space",
+          "[download][customise]")
+{
+    if (!rpi_test::haveFatFormatter())
+        SKIP(rpi_test::noFatFormatterReason());
+
+    QByteArray existing = "root=PARTUUID=0123-02 rootwait\n";
+    QByteArray added;
+    QByteArray expected = "root=PARTUUID=0123-02 rootwait quiet splash";
+
+    SECTION("added when the options have no leading space") { added = "quiet splash"; }
+    SECTION("not doubled when they already have one") { added = " quiet splash"; }
+    SECTION("not added when cmdline.txt is blank")
+    {
+        existing = "\n";
+        added = "quiet splash";
+        expected = "quiet splash";
+    }
+
+    ScratchDir scratch;
+    const QString source = scratch.filePath(QStringLiteral("cmdsep-src.img"));
+    REQUIRE(buildPartitionedImage(source, 48));
+    REQUIRE(plantInBootPartition(source, QStringLiteral("cmdline.txt"), existing));
+
+    const QString dest = scratch.filePath(QStringLiteral("cmdsep-dest.img"));
+    REQUIRE(writeFile(dest, QByteArray(56 * 1024 * 1024, '\0')));
+
+    DownloadThread dt(QUrl::fromLocalFile(source).toEncoded(), dest.toUtf8(), QByteArray());
+    dt.setVerifyEnabled(false);
+    dt.setImageCustomisation(QByteArray(), added, QByteArray(), QByteArray(), QByteArray(),
+                             "systemd", ImageOptions::AdvancedOptions());
+
+    const Outcome outcome = runToCompletion(dt, kWriteTimeoutMs);
+    INFO("error: " << outcome.errorMessage.toStdString());
+    REQUIRE(outcome.finished);
+    REQUIRE(outcome.succeeded);
+
+    const QByteArray cmdline = readFromBootPartition(dest, QStringLiteral("cmdline.txt"));
+    INFO("cmdline.txt: " << QString::fromUtf8(cmdline).toStdString());
+    CHECK(cmdline == expected);
 }
 
 TEST_CASE("DownloadThread writes cloud-init files into the boot partition",

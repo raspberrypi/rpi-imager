@@ -3182,6 +3182,10 @@ bool DownloadThread::_customizeImage()
             {
                 QByteArray cmdline = fat->readFile(cmdlinePath).trimmed();
 
+                // Options are space-separated, so do not rely on _cmdline
+                // starting with a space.
+                if (!cmdline.isEmpty() && !_cmdline.startsWith(' '))
+                    cmdline += ' ';
                 cmdline += _cmdline;
 
                 fat->writeFile(cmdlinePath, cmdline);
