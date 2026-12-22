@@ -12,6 +12,7 @@
 #include "config.h"
 #include "cmdline_params.h"
 #include "config_txt_merge.h"
+#include "rpi_boot_paths.h"
 #include "devicewrapper.h"
 #include "devicewrapperfatpartition.h"
 #include "systemmemorymanager.h"
@@ -3101,11 +3102,15 @@ bool DownloadThread::_customizeImage()
         DeviceWrapperFatPartition *fat = dw.fatPartition(1);
         emit eventFatPartitionSetup(static_cast<quint32>(fatTimer.elapsed()), fat != nullptr);
 
+        // Read config.txt once up front: cmdline customisation needs it
+        // too, to resolve os_prefix (the Tryboot A/B layout puts the live
+        // cmdline under current/cmdline.txt, not at the partition root).
+        QByteArray config = fat->readFile("config.txt");
+
         if (!_config.isEmpty())
         {
             auto configItems = _config.split('\n');
             configItems.removeAll("");
-            QByteArray config = fat->readFile("config.txt");
 
             for (const QByteArray& item : std::as_const(configItems))
                 config = mergeConfigTxtItem(config, item);
@@ -3169,12 +3174,28 @@ bool DownloadThread::_customizeImage()
 
         if (!_cmdline.isEmpty())
         {
-            QByteArray cmdline = fat->readFile("cmdline.txt").trimmed();
+            const QString cmdlinePath = rpi_boot::cmdlineFilePath(config);
 
-            cmdline += _cmdline;
+            // Only ever append. Without the image's own options (root= and so
+            // on) a new file would hold just ours, and would not boot.
+            if (fat->fileExists(cmdlinePath))
+            {
+                QByteArray cmdline = fat->readFile(cmdlinePath).trimmed();
 
-            fat->writeFile("cmdline.txt", cmdline);
-            _recordCustomisationWrite("cmdline.txt", cmdline);
+                // Options are space-separated, so do not rely on _cmdline
+                // starting with a space.
+                if (!cmdline.isEmpty() && !_cmdline.startsWith(' '))
+                    cmdline += ' ';
+                cmdline += _cmdline;
+
+                fat->writeFile(cmdlinePath, cmdline);
+                _recordCustomisationWrite(cmdlinePath, cmdline);
+            }
+            else
+            {
+                qWarning() << "_customizeImage:" << cmdlinePath
+                           << "does not exist in the image, not adding kernel command line options";
+            }
         }
         
         // Sync before secure boot processing (writes partition table/MBR)
