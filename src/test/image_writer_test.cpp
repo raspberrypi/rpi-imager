@@ -37,6 +37,8 @@
 #include "cli.h"
 #include "bootimgcreator.h"
 #include "downloadthread.h"
+#include "devicewrapper.h"
+#include "devicewrapperfatpartition.h"
 #include "file_operations.h"
 #include "app_resources.h"
 #include <QProcessEnvironment>
@@ -5784,6 +5786,16 @@ public:
         t.close();
     }
 
+    // Write from the image now on the target, onto a fresh blank target.
+    void useTargetAsSource()
+    {
+        _source = QDir(_dir.path()).filePath(QStringLiteral("prepared.img"));
+        REQUIRE(QFile::rename(_target, _source));
+        QFile t(_target);
+        REQUIRE(t.open(QIODevice::WriteOnly));
+        REQUIRE(t.resize(qint64(kImageSize)));
+    }
+
     static constexpr quint64 kImageSize = 48 * 1024 * 1024;
 
     QUrl sourceUrl() const { return QUrl::fromLocalFile(_source); }
@@ -5835,6 +5847,23 @@ WriteOutcome writeWithCustomisation(BootPartitionFixture &fx,
     return runWrite(w);
 }
 
+// The fixture's boot partition is empty, where an OS image ships a
+// cmdline.txt. Options are only ever appended to one that exists, so the
+// cases about them need it there first.
+void addCmdlineToSource(BootPartitionFixture &fx, const QByteArray &contents)
+{
+    REQUIRE(writeWithCustomisation(fx, QByteArray(), QByteArray(), QByteArray()).succeeded);
+    {
+        auto ops = rpi_imager::FileOperations::Create();
+        REQUIRE(ops->OpenDevice(fx.target().toStdString()) == rpi_imager::FileError::kSuccess);
+        DeviceWrapper dw(ops.get());
+        DeviceWrapperFatPartition *fat = dw.fatPartition(1);
+        REQUIRE(fat);
+        fat->writeFile(QStringLiteral("cmdline.txt"), contents);
+    }
+    fx.useTargetAsSource();
+}
+
 } // namespace
 
 TEST_CASE("A firstrun script lands in the boot partition", "[imagewriter][customisation][boot]")
@@ -5857,6 +5886,7 @@ TEST_CASE("A firstrun script lands in the boot partition", "[imagewriter][custom
 TEST_CASE("A cmdline append lands in the boot partition", "[imagewriter][customisation][boot]")
 {
     BootPartitionFixture fx;
+    addCmdlineToSource(fx, "console=tty1 root=/dev/mmcblk0p2 rootwait\n");
     const QByteArray script = "#!/bin/bash\nexit 0\n";
     const QByteArray cmdline = " rpi_imager_test_marker=cmdline";
 
@@ -5867,7 +5897,7 @@ TEST_CASE("A cmdline append lands in the boot partition", "[imagewriter][customi
 
     // cmdline.txt is how the kernel is told to run the firstrun script; an
     // append that is dropped means the script never executes.
-    CHECK(fx.targetBytes().contains(QByteArray("rpi_imager_test_marker=cmdline")));
+    CHECK(fx.targetBytes().contains(QByteArray("rootwait rpi_imager_test_marker=cmdline")));
 }
 
 TEST_CASE("Config entries land in the boot partition", "[imagewriter][customisation][boot]")
@@ -6874,6 +6904,7 @@ TEST_CASE("Exporting to an unwritable path fails rather than pretending", "[imag
 TEST_CASE("A verified customised write checks the files landed", "[imagewriter][customisation][boot]")
 {
     BootPartitionFixture fx;
+    addCmdlineToSource(fx, "console=tty1 root=/dev/mmcblk0p2 rootwait\n");
     ImageWriter w(nullptr);
     // Verification re-opens the card and reads the customisation back. It is
     // the only thing standing between "the files were written" and "the
@@ -7017,6 +7048,7 @@ TEST_CASE("A card large enough for the image succeeds on the same harness", "[im
 TEST_CASE("A systemd image gets firstrun.sh and the cmdline entry", "[imagewriter][formats]")
 {
     BootPartitionFixture fx;
+    addCmdlineToSource(fx, "console=tty1 root=/dev/mmcblk0p2 rootwait\n");
     const QByteArray script = "#!/bin/bash\n# marker-systemd\nexit 0\n";
 
     const WriteOutcome out = writeWithCustomisation(fx, QByteArray(), QByteArray(), script,

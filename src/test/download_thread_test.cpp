@@ -962,6 +962,22 @@ QByteArray readFromBootPartition(const QString &devicePath, const QString &name)
     return fat->readFile(name);
 }
 
+// Plant a file directly in the boot partition, standing in for what the
+// customisation pass would have written.
+bool plantInBootPartition(const QString &devicePath, const QString &name,
+                          const QByteArray &contents)
+{
+    auto ops = rpi_imager::FileOperations::Create();
+    if (ops->OpenDevice(devicePath.toStdString()) != rpi_imager::FileError::kSuccess)
+        return false;
+    DeviceWrapper dw(ops.get());
+    DeviceWrapperFatPartition *fat = dw.fatPartition(1);
+    if (!fat)
+        return false;
+    fat->writeFile(name, contents);
+    return true;
+}
+
 } // namespace
 
 TEST_CASE("DownloadThread writes config.txt into the boot partition", "[download][customise]")
@@ -1004,6 +1020,8 @@ TEST_CASE("DownloadThread writes cmdline and firstrun into the boot partition",
     ScratchDir scratch;
     const QString source = scratch.filePath(QStringLiteral("cust2-src.img"));
     REQUIRE(buildPartitionedImage(source, 48));
+    REQUIRE(plantInBootPartition(source, QStringLiteral("cmdline.txt"),
+                                 "console=tty1 root=PARTUUID=0123-02 rootwait\n"));
 
     const QString dest = scratch.filePath(QStringLiteral("cust2-dest.img"));
     REQUIRE(writeFile(dest, QByteArray(56 * 1024 * 1024, '\0')));
@@ -1012,7 +1030,7 @@ TEST_CASE("DownloadThread writes cmdline and firstrun into the boot partition",
 
     DownloadThread dt(QUrl::fromLocalFile(source).toEncoded(), dest.toUtf8(), QByteArray());
     dt.setVerifyEnabled(false);
-    dt.setImageCustomisation(QByteArray(), "quiet splash", firstrun, QByteArray(), QByteArray(),
+    dt.setImageCustomisation(QByteArray(), " quiet splash", firstrun, QByteArray(), QByteArray(),
                              "systemd", ImageOptions::AdvancedOptions());
 
     const Outcome outcome = runToCompletion(dt, kWriteTimeoutMs);
@@ -1028,7 +1046,7 @@ TEST_CASE("DownloadThread writes cmdline and firstrun into the boot partition",
 
     const QByteArray cmdline = readFromBootPartition(dest, QStringLiteral("cmdline.txt"));
     INFO("cmdline.txt: " << QString::fromUtf8(cmdline).toStdString());
-    CHECK(cmdline.contains("quiet splash"));
+    CHECK(cmdline.startsWith("console=tty1 root=PARTUUID=0123-02 rootwait quiet splash"));
 }
 
 TEST_CASE("DownloadThread writes cloud-init files into the boot partition",
@@ -1672,6 +1690,9 @@ TEST_CASE("Secure boot keeps every cloud-init file and not just the first",
 
     const QString source = scratch.filePath(QStringLiteral("sb-ci-src.img"));
     REQUIRE(buildPartitionedImage(source, 48));
+    // Secure boot has to find something in the image to package.
+    REQUIRE(plantInBootPartition(source, QStringLiteral("cmdline.txt"),
+                                 "console=tty1 root=PARTUUID=0123-02 rootwait\n"));
     const QString dest = scratch.filePath(QStringLiteral("sb-ci-dest.img"));
     REQUIRE(writeFile(dest, QByteArray(56 * 1024 * 1024, '\0')));
 
@@ -3339,22 +3360,6 @@ public:
     using DownloadThread::_verifyCustomisation;
 };
 
-// Plant a file directly in the boot partition, standing in for what the
-// customisation pass would have written.
-bool plantInBootPartition(const QString &devicePath, const QString &name,
-                          const QByteArray &contents)
-{
-    auto ops = rpi_imager::FileOperations::Create();
-    if (ops->OpenDevice(devicePath.toStdString()) != rpi_imager::FileError::kSuccess)
-        return false;
-    DeviceWrapper dw(ops.get());
-    DeviceWrapperFatPartition *fat = dw.fatPartition(1);
-    if (!fat)
-        return false;
-    fat->writeFile(name, contents);
-    return true;
-}
-
 TEST_CASE("DownloadThread honours os_prefix when writing cmdline.txt",
           "[download][customise][os_prefix]")
 {
@@ -3407,6 +3412,57 @@ TEST_CASE("DownloadThread honours os_prefix when writing cmdline.txt",
     CHECK(rootCmdline.isEmpty());
 }
 
+TEST_CASE("DownloadThread does not create a missing cmdline.txt",
+          "[download][customise][os_prefix]")
+{
+    // The options are appended to the kernel command line the image ships
+    // with. With no such file to append to, writing one would leave a
+    // cmdline.txt holding only our additions and no root=, which is worse
+    // than leaving the image as it was (upstream issue #1821).
+    if (!rpi_test::haveFatFormatter())
+        SKIP(rpi_test::noFatFormatterReason());
+
+    ScratchDir scratch;
+    const QString source = scratch.filePath(QStringLiteral("nocmdline-src.img"));
+    REQUIRE(buildPartitionedImage(source, 48));
+
+    QString cmdlinePath = QStringLiteral("cmdline.txt");
+    SECTION("without an os_prefix") {}
+    SECTION("under an os_prefix")
+    {
+        REQUIRE(plantInBootPartition(source, QStringLiteral("config.txt"),
+                                     "os_prefix=current/\n"));
+        cmdlinePath = QStringLiteral("current/cmdline.txt");
+    }
+
+    const QString dest = scratch.filePath(QStringLiteral("nocmdline-dest.img"));
+    REQUIRE(writeFile(dest, QByteArray(56 * 1024 * 1024, '\0')));
+
+    const QByteArray firstrun = "#!/bin/bash\nexit 0\n";
+
+    // Verified, so a file recorded as written but never put on the card
+    // would fail the write here.
+    const QByteArray hash =
+        QCryptographicHash::hash(readFile(source), QCryptographicHash::Sha256).toHex();
+    DownloadThread dt(QUrl::fromLocalFile(source).toEncoded(), dest.toUtf8(), hash);
+    dt.setVerifyEnabled(true);
+    dt.setImageCustomisation(QByteArray(), " cfg80211.ieee80211_regdom=US", firstrun,
+                             QByteArray(), QByteArray(),
+                             "systemd", ImageOptions::AdvancedOptions());
+
+    const Outcome outcome = runToCompletion(dt, kWriteTimeoutMs);
+    INFO("error: " << outcome.errorMessage.toStdString());
+    REQUIRE(outcome.finished);
+    REQUIRE(outcome.succeeded);
+
+    const QByteArray cmdline = readFromBootPartition(dest, cmdlinePath);
+    INFO(cmdlinePath.toStdString() << ": " << QString::fromUtf8(cmdline).toStdString());
+    CHECK(cmdline.isEmpty());
+
+    // The rest of the customisation still lands.
+    CHECK(readFromBootPartition(dest, QStringLiteral("firstrun.sh")) == firstrun);
+}
+
 TEST_CASE("rpi_boot::cmdlineFilePath resolves os_prefix and rejects traversal",
           "[download][customise][os_prefix][unit]")
 {
@@ -3416,7 +3472,7 @@ TEST_CASE("rpi_boot::cmdlineFilePath resolves os_prefix and rejects traversal",
     CHECK(cmdlineFilePath("") == QStringLiteral("cmdline.txt"));
     CHECK(cmdlineFilePath("# nothing interesting\n") == QStringLiteral("cmdline.txt"));
 
-    // os_prefix at the top is unconditional and picked up.
+    // os_prefix outside any conditional filter is picked up.
     CHECK(cmdlineFilePath("os_prefix=current/\n")
           == QStringLiteral("current/cmdline.txt"));
     CHECK(cmdlineFilePath("[all]\nos_prefix=current/\n")
@@ -3438,6 +3494,13 @@ TEST_CASE("rpi_boot::cmdlineFilePath resolves os_prefix and rejects traversal",
     CHECK(cmdlineFilePath("[pi4]\nos_prefix=pi4/\n")
           == QStringLiteral("cmdline.txt"));
     CHECK(cmdlineFilePath("os_prefix=current/\n[pi4]\nos_prefix=pi4/\n")
+          == QStringLiteral("current/cmdline.txt"));
+
+    // os_prefix does not have to be near the top: a later [all] makes
+    // directives unconditional again, and the last such value wins.
+    CHECK(cmdlineFilePath("arm_64bit=1\n[pi4]\nos_prefix=pi4/\n[all]\nos_prefix=current/\n")
+          == QStringLiteral("current/cmdline.txt"));
+    CHECK(cmdlineFilePath("os_prefix=old/\n[pi4]\narm_boost=1\n[all]\nos_prefix=current/\n")
           == QStringLiteral("current/cmdline.txt"));
 
     // Path traversal in the prefix falls back to the default.

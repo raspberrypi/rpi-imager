@@ -3175,12 +3175,23 @@ bool DownloadThread::_customizeImage()
         if (!_cmdline.isEmpty())
         {
             const QString cmdlinePath = rpi_boot::cmdlineFilePath(config);
-            QByteArray cmdline = fat->readFile(cmdlinePath).trimmed();
 
-            cmdline += _cmdline;
+            // Only ever append. Without the image's own options (root= and so
+            // on) a new file would hold just ours, and would not boot.
+            if (fat->fileExists(cmdlinePath))
+            {
+                QByteArray cmdline = fat->readFile(cmdlinePath).trimmed();
 
-            fat->writeFile(cmdlinePath, cmdline);
-            _recordCustomisationWrite(cmdlinePath, cmdline);
+                cmdline += _cmdline;
+
+                fat->writeFile(cmdlinePath, cmdline);
+                _recordCustomisationWrite(cmdlinePath, cmdline);
+            }
+            else
+            {
+                qWarning() << "_customizeImage:" << cmdlinePath
+                           << "does not exist in the image, not adding kernel command line options";
+            }
         }
         
         // Sync before secure boot processing (writes partition table/MBR)

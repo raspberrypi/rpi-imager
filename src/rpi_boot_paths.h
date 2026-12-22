@@ -15,12 +15,13 @@ namespace rpi_boot {
  * @brief Resolve the on-card path of cmdline.txt from a config.txt.
  *
  * The bootloader reads cmdline.txt relative to os_prefix when that directive
- * is set at the top of config.txt. Tryboot A/B layouts (os_prefix=current/)
- * put the live kernel command line under current/cmdline.txt, so writing to
- * a bare cmdline.txt at the partition root silently has no effect on boot.
+ * is set in config.txt. Tryboot A/B layouts (os_prefix=current/) put the live
+ * kernel command line under current/cmdline.txt, so writing to a bare
+ * cmdline.txt at the partition root silently has no effect on boot.
  *
- * Only unconditional directives count: the default section at the top of
- * config.txt and the explicit [all] section. Directives inside any other
+ * The directive can appear anywhere in config.txt, and the last one that
+ * counts wins. Only unconditional ones count: those before the first section
+ * header, and those under any [all] section. Directives inside any other
  * filter ([pi4], [cm4], [gpio4=1]...) are ignored, because applying them
  * unconditionally would misdirect writes on hardware those filters would
  * not have matched.
